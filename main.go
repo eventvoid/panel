@@ -200,6 +200,11 @@ func main() {
 		AgentService: os.Getenv("PANEL_AGENT_SERVICE"),
 		StackFile:    os.Getenv("PANEL_STACK_FILE"),
 		Shutdown:     ctx,
+		Install: web.InstallSettings{
+			Mode:   os.Getenv("PANEL_INSTALL_MODE"),
+			Port:   os.Getenv("PANEL_PORT"),
+			Config: os.Getenv("PANEL_CONFIG"),
+		},
 
 		TrustedProxies: proxies,
 		Metrics:        agent.NewCollector(os.Getenv("PANEL_AGENT_SERVICE"), env("PANEL_AGENT_PORT", "8080"), secret, dk),

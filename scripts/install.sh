@@ -373,6 +373,11 @@ else
 fi
 
 PANEL_PORTS=
+PANEL_PORT_ENV=
+PANEL_CONFIG_ENV=
+if [ "$CONFIG" != /etc/modularnost ]; then
+	PANEL_CONFIG_ENV="      PANEL_CONFIG: \"$CONFIG\""
+fi
 PANEL_PLACEMENT='[node.role == manager]'
 PUBLICATION=
 ACME_VOLUME=
@@ -414,6 +419,7 @@ $FW_NETWORK"
 ACME_VOLUME="  acme:"
 else
 	printf 'services:\n' >"$CONFIG/stack.yml"
+	PANEL_PORT_ENV="      PANEL_PORT: \"$PORT\""
 	PANEL_PORTS="    ports:
       - {target: 8080, published: $PORT, mode: host}"
 	PANEL_PLACEMENT="[node.id == $NODE_ID]"
@@ -433,6 +439,9 @@ cat >>"$CONFIG/stack.yml" <<COMPOSE
       PANEL_STACK_FILE: /config/stack.yml
       PANEL_REGISTRY_KEY_FILE: /config/registry-key
       PANEL_TRUSTED_PROXIES: "$NET_SUBNETS"
+      PANEL_INSTALL_MODE: "$MODE"
+$PANEL_PORT_ENV
+$PANEL_CONFIG_ENV
 $FW_PANEL_ENV
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro

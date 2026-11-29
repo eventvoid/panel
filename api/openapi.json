@@ -493,6 +493,30 @@
         ],
         "type": "object"
       },
+      "InstallSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "port": {
+            "type": "string"
+          },
+          "stack": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "stack",
+          "port",
+          "config"
+        ],
+        "type": "object"
+      },
       "Join": {
         "additionalProperties": false,
         "properties": {
@@ -2218,6 +2242,10 @@
             "description": "Why the last check failed; releases are from the check before it",
             "type": "string"
           },
+          "install": {
+            "$ref": "#/components/schemas/InstallSettings",
+            "description": "Settings for a manual installer update, with empty strings for unknown values"
+          },
           "last_update": {
             "$ref": "#/components/schemas/UpdateAttempt"
           },
@@ -2242,6 +2270,7 @@
           "release_build",
           "enabled",
           "stack_file",
+          "install",
           "releases"
         ],
         "type": "object"
