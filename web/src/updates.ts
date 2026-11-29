@@ -7,6 +7,10 @@ export function updateInProgress(state: string | undefined) {
   return state === "requested" || state === "updating" || state === "rolling_back";
 }
 
+export function schemaIsNewer(status: { schema_version: number; binary_schema_version: number }) {
+  return status.schema_version > status.binary_schema_version;
+}
+
 export function useUpdates(enabled: boolean, watch = false) {
   return useQuery({
     queryKey: ["updates"],

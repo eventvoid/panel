@@ -325,8 +325,26 @@ func (d *DB) PurgeExpiredTokens(ctx context.Context) error {
 	return err
 }
 
+const missingTokenExpiryKey = `expires_at_key IS NULL AND expires_at IS NOT NULL`
+
+func (d *DB) repairTokenExpiryKeys() error {
+	var missing bool
+	if err := d.QueryRow(`SELECT EXISTS (SELECT 1 FROM api_tokens WHERE ` + missingTokenExpiryKey + `)`).Scan(&missing); err != nil || !missing {
+		return err
+	}
+	tx, err := d.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := backfillTokenExpiryKeys(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func backfillTokenExpiryKeys(tx *sql.Tx) error {
-	rows, err := tx.Query(`SELECT id, expires_at FROM api_tokens WHERE expires_at IS NOT NULL`)
+	rows, err := tx.Query(`SELECT id, expires_at FROM api_tokens WHERE ` + missingTokenExpiryKey)
 	if err != nil {
 		return err
 	}
@@ -349,6 +367,9 @@ func backfillTokenExpiryKeys(tx *sql.Tx) error {
 	}
 	if err := rows.Err(); err != nil {
 		return err
+	}
+	if len(keys) == 0 {
+		return nil
 	}
 	stmt, err := tx.Prepare(`UPDATE api_tokens SET expires_at_key = ? WHERE id = ?`)
 	if err != nil {

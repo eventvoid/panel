@@ -8,11 +8,13 @@ import (
 	"database/sql/driver"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"time"
 
 	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 //go:embed migrations/*.sql
@@ -30,22 +32,30 @@ func init() {
 
 type DB struct {
 	*sql.DB
-	backupDSN string
+	backupDSN           string
+	schemaVersion       int
+	binarySchemaVersion int
 }
 
+const sqliteBusyTimeout = 5 * time.Second
+
 func Open(path string) (*DB, error) {
-	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
+	dsn := fmt.Sprintf("%s?_pragma=busy_timeout(%d)&_pragma=foreign_keys(1)&_txlock=immediate", path, sqliteBusyTimeout.Milliseconds())
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	// One connection: SQLite has a single writer and the panel few clients.
 	db.SetMaxOpenConns(1)
-	if err := migrate(db); err != nil {
+	if err := enableWAL(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("enable WAL: %w", err)
+	}
+	d := &DB{DB: db}
+	if err := d.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	d := &DB{DB: db}
 	file, err := d.Path()
 	if err != nil {
 		_ = db.Close()
@@ -54,7 +64,34 @@ func Open(path string) (*DB, error) {
 	if file != "" {
 		d.backupDSN = dsn
 	}
+	if d.schemaVersion > d.binarySchemaVersion {
+		log.Printf("database schema %d is newer than this panel (%d): it was migrated by a newer version; restore the pre-update backup or update again", d.schemaVersion, d.binarySchemaVersion)
+	}
 	return d, nil
+}
+
+func enableWAL(db *sql.DB) error {
+	ctx, cancel := context.WithTimeout(context.Background(), sqliteBusyTimeout)
+	defer cancel()
+	retry := time.NewTicker(10 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		_, err := db.ExecContext(ctx, "PRAGMA journal_mode=WAL")
+		var sqliteErr *sqlite.Error
+		if !errors.As(err, &sqliteErr) || sqliteErr.Code() != sqlite3.SQLITE_BUSY {
+			return err
+		}
+		// Switching journal modes can return SQLITE_BUSY without waiting.
+		select {
+		case <-ctx.Done():
+			return err
+		case <-retry.C:
+		}
+	}
+}
+
+func (d *DB) SchemaVersions() (database, binary int) {
+	return d.schemaVersion, d.binarySchemaVersion
 }
 
 // Backup writes a consistent copy of the database to dest, which must not
@@ -80,17 +117,28 @@ func (d *DB) Path() (string, error) {
 	return p, err
 }
 
-func migrate(db *sql.DB) error {
+func (d *DB) migrate() error {
 	files, err := migrations.ReadDir("migrations")
 	if err != nil {
-		return err
+		return fmt.Errorf("read migrations: %w", err)
+	}
+	d.binarySchemaVersion = len(files)
+	var version int
+	if err := d.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return fmt.Errorf("read schema version: %w", err)
 	}
 	// embed.FS.ReadDir already returns entries sorted by name.
-	for i, f := range files {
-		name := f.Name()
-		if err := applyMigration(db, name, i+1); err != nil {
+	for i := max(0, version); i < len(files); i++ {
+		name := files[i].Name()
+		if err := applyMigration(d.DB, name, i+1); err != nil {
 			return fmt.Errorf("migration %s: %w", name, err)
 		}
+	}
+	if err := d.repairTokenExpiryKeys(); err != nil {
+		return fmt.Errorf("backfill token expiry keys: %w", err)
+	}
+	if err := d.QueryRow("PRAGMA user_version").Scan(&d.schemaVersion); err != nil {
+		return fmt.Errorf("read schema version: %w", err)
 	}
 	return nil
 }
