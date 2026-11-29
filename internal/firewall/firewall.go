@@ -1,8 +1,6 @@
-// Package firewall is the host firewall of a node (ADR 9). The panel's binary
-// runs as a global service with the host's network and NET_ADMIN, listens on
-// nothing, and keeps one chain of its own in sync with what the panel says:
-// SSH, the ports that are allowed, and the addresses of the cluster's nodes for
-// the swarm's own ports. Everything else that reaches the host is dropped.
+// Package firewall manages a node's firewall from a global service (ADR 9).
+// It keeps two chains in sync with the panel: MODULARNOST for host traffic and
+// MODULARNOST-FWD for Docker-published ports.
 package firewall
 
 import (
@@ -115,10 +113,9 @@ func (s Spec) Validate() error {
 	return nil
 }
 
-// Rules is the input of iptables-restore --noflush for the filter table, for
-// IPv4 or IPv6. The chain is rebuilt whole, atomically, so a node is never
-// between two rule sets. SSH is always allowed, whatever the spec says: the one
-// mistake that cannot be undone from the panel is a host nobody can reach.
+// Rules generates iptables-restore --noflush input to rebuild both chains
+// atomically for the selected IP family. It always allows SSH on the host
+// to preserve access if the panel sends an incomplete spec.
 func Rules(s Spec, v6 bool) string {
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }

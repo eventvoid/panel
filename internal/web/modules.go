@@ -254,11 +254,11 @@ func corePort(addr string) string {
 	return cmp.Or(port, "8080")
 }
 
-// deployModule creates the service that makes a module appear in the panel: the
-// labels, the overlay network and the core's address are filled in here.
 var errModuleExists = errors.New("a module with this name is already installed")
 var errModuleStorage = errors.New("the module storage node is unavailable")
 
+// deployModule creates the service with the labels the panel uses for discovery
+// and supplies the overlay network and the core's address when available.
 func (s *Server) deployModule(ctx context.Context, m moduleInstall, registryHost, auth string, entry *modules.CatalogEntry, selection *catalogVolumeSelection) (string, error) {
 	m.Name, m.Image = strings.TrimSpace(m.Name), strings.TrimSpace(m.Image)
 	m.Port, m.Service = strings.TrimSpace(m.Port), strings.TrimSpace(m.Service)

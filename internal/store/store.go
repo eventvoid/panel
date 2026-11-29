@@ -217,7 +217,7 @@ type DeployEvent struct {
 	ID           int64
 	ServiceName  string
 	StackName    string
-	Source       string // webhook | manual | ui
+	Source       string // api | module | rollback | update | webhook
 	OldDigest    string
 	NewDigest    string
 	Status       string // pending | success | failed

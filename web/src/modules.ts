@@ -30,7 +30,7 @@ export function permissionDescription(permission: string) {
 type Slotted = { module: string; contribution: Contribution };
 
 // slot lists what a role may use of one slot, from the modules that are ready.
-// The panel hides the rest as a courtesy; the proxy is what refuses it.
+// The server enforces page access in uiPage.
 export function slot(modules: Module[] | undefined, name: Contribution["slot"], role: string | undefined): Slotted[] {
   return (modules ?? [])
     .filter((m) => m.ok)

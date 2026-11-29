@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// Roles, weakest first. Three is all that is needed for now (see the ADR).
+// Roles in ascending order of privilege.
 const (
 	RoleViewer   = "viewer"   // read services, logs and history
 	RoleOperator = "operator" // + update services and stacks
