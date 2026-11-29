@@ -92,10 +92,14 @@ func (s *Server) sessionCookieAttrs(r *http.Request) *http.Cookie {
 		Name:     sessionCookie,
 		Path:     "/",
 		HttpOnly: true,
-		Secure: r.TLS != nil || (isTrusted(peerAddr(r.RemoteAddr), s.TrustedProxies) &&
-			r.Header.Get("X-Forwarded-Proto") == "https"),
+		Secure:   s.isHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 	}
+}
+
+func (s *Server) isHTTPS(r *http.Request) bool {
+	return r.TLS != nil || (isTrusted(peerAddr(r.RemoteAddr), s.TrustedProxies) &&
+		r.Header.Get("X-Forwarded-Proto") == "https")
 }
 
 func (s *Server) revokeSession(r *http.Request) error {
