@@ -105,6 +105,7 @@ Before a tag:
 4. Sign-in, the service list, one module and one webhook work.
 5. A migration or a breaking change is called out in the release, using
    [docs/release-template.md](docs/release-template.md).
+6. After the release is published, update the pinned image tag and digest in `stack.yml` in a follow-up PR (`docker buildx imagetools inspect ghcr.io/modularnost/panel:X.Y.Z` prints the digest).
 
 `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z` publishes `X.Y.Z`,
 `X.Y` and `latest` and creates the GitHub release, which is the changelog. A tag
