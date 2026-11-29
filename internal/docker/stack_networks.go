@@ -33,106 +33,146 @@ func EditStackNetworks(compose, stack, service string, add, remove []Network) (s
 		return "", fmt.Errorf("invalid Compose YAML")
 	}
 	root := doc.Content[0]
+	attached, err := composeServiceNetworks(root, service)
+	if err != nil {
+		return "", err
+	}
+	definitions, err := composeNetworkDefinitions(root)
+	if err != nil {
+		return "", err
+	}
+	edit := stackNetworkEdit{stack: stack, attached: attached, definitions: definitions}
+	if err := edit.apply(add, remove); err != nil {
+		return "", err
+	}
+	data, err := yaml.Marshal(&doc)
+	return string(data), err
+}
+
+func composeServiceNetworks(root *yaml.Node, service string) (*yaml.Node, error) {
 	svc := yamlField(yamlField(root, "services"), service)
 	if svc == nil || svc.Kind != yaml.MappingNode {
-		return "", fmt.Errorf("open the Compose editor to change networks for %s", service)
+		return nil, fmt.Errorf("open the Compose editor to change networks for %s", service)
 	}
 	attached := yamlField(svc, "networks")
 	if attached == nil {
 		if yamlField(svc, "<<") != nil || yamlField(svc, "extends") != nil || yamlField(svc, "network_mode") != nil {
-			return "", fmt.Errorf("open the Compose editor to change inherited networks or network_mode")
+			return nil, fmt.Errorf("open the Compose editor to change inherited networks or network_mode")
 		}
 		attached = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 		yamlAdd(svc, "networks", attached)
 	} else if attached.Kind != yaml.SequenceNode && attached.Kind != yaml.MappingNode {
-		return "", fmt.Errorf("open the Compose editor to change this networks declaration")
+		return nil, fmt.Errorf("open the Compose editor to change this networks declaration")
 	}
 	if attached.Anchor != "" || svc.Anchor != "" {
-		return "", fmt.Errorf("open the Compose editor to change a shared YAML anchor")
+		return nil, fmt.Errorf("open the Compose editor to change a shared YAML anchor")
 	}
+	return attached, nil
+}
+
+func composeNetworkDefinitions(root *yaml.Node) (*yaml.Node, error) {
 	definitions := yamlField(root, "networks")
 	if definitions == nil {
 		definitions = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 		yamlAdd(root, "networks", definitions)
 	}
 	if definitions.Kind != yaml.MappingNode || definitions.Anchor != "" || yamlField(definitions, "<<") != nil {
-		return "", fmt.Errorf("open the Compose editor to change shared network definitions")
+		return nil, fmt.Errorf("open the Compose editor to change shared network definitions")
 	}
-	step := 1
-	if attached.Kind == yaml.MappingNode {
-		step = 2
-	}
-	appendNetwork := func(key string) {
-		if step == 2 {
-			yamlAdd(attached, key, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"})
-			return
-		}
-		attached.Content = append(attached.Content, yamlString(key))
-	}
-	if len(attached.Content) == 0 {
-		appendNetwork("default")
-	}
-	resolved := func(key string) string {
-		def := yamlField(definitions, key)
-		if name := yamlField(def, "name"); name != nil {
-			return name.Value
-		}
-		if ext := yamlField(def, "external"); ext != nil {
-			if name := yamlField(ext, "name"); name != nil {
-				return name.Value
-			}
-			if ext.Value == "true" {
-				return key
-			}
-		}
-		return stack + "_" + key
+	return definitions, nil
+}
+
+type stackNetworkEdit struct {
+	stack                 string
+	attached, definitions *yaml.Node
+}
+
+func (e stackNetworkEdit) apply(add, remove []Network) error {
+	if len(e.attached.Content) == 0 {
+		e.appendNetwork("default")
 	}
 	for _, n := range remove {
-		found := false
-		for i := 0; i < len(attached.Content); i += step {
-			if resolved(attached.Content[i].Value) == n.Name {
-				attached.Content = slices.Delete(attached.Content, i, i+step)
-				found = true
-				break
-			}
-		}
-		if !found {
-			return "", fmt.Errorf("open the Compose editor to remove %s", n.Name)
+		if !e.removeNetwork(n.Name) {
+			return fmt.Errorf("open the Compose editor to remove %s", n.Name)
 		}
 	}
 	for _, n := range add {
-		key := ""
-		for i := 0; i < len(definitions.Content); i += 2 {
-			candidate := definitions.Content[i].Value
-			if resolved(candidate) == n.Name {
-				key = candidate
-				break
-			}
+		if err := e.addNetwork(n); err != nil {
+			return err
 		}
-		if key == "" && n.Name == stack+"_default" && n.Stack == stack {
-			key = "default"
-		}
-		if key == "" {
-			if n.Stack != "" {
-				return "", fmt.Errorf("open the Compose editor to select network %s", n.Name)
-			}
-			key = n.Name
-			for yamlField(definitions, key) != nil || key == "default" {
-				key += "_external"
-			}
-			def := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-			yamlAdd(def, "external", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
-			yamlAdd(def, "name", yamlString(n.Name))
-			yamlAdd(definitions, key, def)
-		}
-		appendNetwork(key)
 	}
-	if len(attached.Content) == 0 {
-		if slices.ContainsFunc(remove, func(n Network) bool { return n.Name == resolved("default") }) {
-			return "", fmt.Errorf("connect another network before removing the default Compose network")
+	if len(e.attached.Content) == 0 {
+		if slices.ContainsFunc(remove, func(n Network) bool { return n.Name == e.networkName("default") }) {
+			return fmt.Errorf("connect another network before removing the default Compose network")
 		}
-		appendNetwork("default")
+		e.appendNetwork("default")
 	}
-	data, err := yaml.Marshal(&doc)
-	return string(data), err
+	return nil
+}
+
+func (e stackNetworkEdit) removeNetwork(name string) bool {
+	step := 1
+	if e.attached.Kind == yaml.MappingNode {
+		step = 2
+	}
+	for i := 0; i < len(e.attached.Content); i += step {
+		if e.networkName(e.attached.Content[i].Value) == name {
+			e.attached.Content = slices.Delete(e.attached.Content, i, i+step)
+			return true
+		}
+	}
+	return false
+}
+
+func (e stackNetworkEdit) addNetwork(n Network) error {
+	key := ""
+	for i := 0; i < len(e.definitions.Content); i += 2 {
+		candidate := e.definitions.Content[i].Value
+		if e.networkName(candidate) == n.Name {
+			key = candidate
+			break
+		}
+	}
+	if key == "" && n.Name == e.stack+"_default" && n.Stack == e.stack {
+		key = "default"
+	}
+	if key == "" {
+		if n.Stack != "" {
+			return fmt.Errorf("open the Compose editor to select network %s", n.Name)
+		}
+		key = n.Name
+		for yamlField(e.definitions, key) != nil || key == "default" {
+			key += "_external"
+		}
+		def := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		yamlAdd(def, "external", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
+		yamlAdd(def, "name", yamlString(n.Name))
+		yamlAdd(e.definitions, key, def)
+	}
+	e.appendNetwork(key)
+	return nil
+}
+
+func (e stackNetworkEdit) networkName(key string) string {
+	def := yamlField(e.definitions, key)
+	if name := yamlField(def, "name"); name != nil {
+		return name.Value
+	}
+	if ext := yamlField(def, "external"); ext != nil {
+		if name := yamlField(ext, "name"); name != nil {
+			return name.Value
+		}
+		if ext.Value == "true" {
+			return key
+		}
+	}
+	return e.stack + "_" + key
+}
+
+func (e stackNetworkEdit) appendNetwork(key string) {
+	if e.attached.Kind == yaml.MappingNode {
+		yamlAdd(e.attached, key, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"})
+		return
+	}
+	e.attached.Content = append(e.attached.Content, yamlString(key))
 }

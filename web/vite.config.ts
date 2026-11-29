@@ -18,7 +18,7 @@ export default defineConfig({
     server: { deps: { inline: ["@material/material-color-utilities"] } },
   },
   server: {
-    // Everything the Go server answers itself; the rest is the SPA's routes.
+    // Forward /api and /healthz to Go so the SPA can use its normal URLs in development.
     proxy: Object.fromEntries(
       ["/api", "/healthz"].map((p) => [p, "http://localhost:8080"]),
     ),

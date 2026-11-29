@@ -2,7 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { expect, test } from "vitest";
 import type { Node, Service, Volume } from "../api/generated";
-import { VolumeDetailView, VolumesView, deleteBlockReason, filterVolumes } from "./Volumes";
+import { VolumeDetailView, deleteBlockReason } from "./VolumeDetail";
+import { VolumesView, filterVolumes } from "./Volumes";
 
 const nodesFixture: Node[] = [
   { id: "node1", hostname: "swarm-mgr", role: "manager", status: "ready", availability: "active", leader: true, firewall: "applied", engine: "28.5.2", os: "linux" },

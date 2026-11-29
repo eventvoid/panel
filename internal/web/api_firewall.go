@@ -55,19 +55,21 @@ func (f *firewallStates) set(st firewall.Status) {
 	f.by[st.Node] = firewallState{st, time.Now()}
 }
 
-// state is "applied", "failed" or "unknown": a node that has not reported
-// lately is not known to be protected, whatever it reported last.
-func (f *firewallStates) state(node string) string {
+// state returns "unknown" and an empty error when a node has never reported or
+// its report is stale, since protection requires a recent report to confirm.
+func (f *firewallStates) state(node string) (state, ipv6Error string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	st, ok := f.by[node]
 	switch {
 	case !ok || time.Since(st.At) > staleAfter:
-		return "unknown"
-	case st.OK:
-		return "applied"
+		return "unknown", ""
+	case !st.OK:
+		return "failed", ""
+	case st.IPv6Error != "":
+		return "ipv6_failed", st.IPv6Error
 	default:
-		return "failed"
+		return "applied", ""
 	}
 }
 
@@ -75,7 +77,7 @@ func (f *firewallStates) state(node string) string {
 func (s *Server) apiNodes(in []docker.Node) []apiNode {
 	out := toAPINodes(in)
 	for i := range out {
-		out[i].Firewall = s.fw.state(out[i].Hostname)
+		out[i].Firewall, out[i].IPv6Error = s.fw.state(out[i].Hostname)
 	}
 	return out
 }
@@ -188,6 +190,9 @@ func (s *Server) firewallApplied(w http.ResponseWriter, r *http.Request) {
 	if len(st.Error) > 1000 {
 		st.Error = st.Error[:1000]
 	}
+	if len(st.IPv6Error) > 1000 {
+		st.IPv6Error = st.IPv6Error[:1000]
+	}
 	s.fw.set(st)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -208,7 +213,7 @@ type firewallPeersOutput struct {
 }
 
 func (s *Server) registerFirewall(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 	s.registerFirewallPorts(api, admin)
 
 	huma.Register(api, huma.Operation{
@@ -277,7 +282,7 @@ type apiFirewallPort struct {
 	Port  int    `json:"port"`
 	Proto string `json:"proto"`
 	Note  string `json:"note"`
-	// Fixed ports (SSH, 80, 443) cannot be removed.
+	// The built-in TCP entries for 80 and 443 cannot be removed.
 	Fixed bool `json:"fixed"`
 }
 

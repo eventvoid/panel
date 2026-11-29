@@ -3,6 +3,8 @@ package firewall
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -47,11 +49,67 @@ func TestReconcileSkipsUnchangedRulesAndRepairsDrift(t *testing.T) {
 	} {
 		t.Run(step.name, func(t *testing.T) {
 			current, fail = step.list, step.fail
-			err := state.reconcile(t.Context(), step.spec, run, read)
+			ipv6Err, err := state.reconcile(t.Context(), step.spec, run, read, kernelIPv6Disabled)
 			if (err != nil) != step.fail || restores != step.want {
 				t.Fatalf("reconcile = %v, IPv4 restores = %d, want %d", err, restores, step.want)
 			}
+			if ipv6Err != nil {
+				t.Fatalf("IPv6 reconcile = %v", ipv6Err)
+			}
 		})
+	}
+}
+
+func TestReconcileReportsIPv6ApplyFailures(t *testing.T) {
+	busy := errors.New("xtables lock busy")
+	missingBinary := fmt.Errorf("ip6tables-restore: %w", exec.ErrNotFound)
+	noIPv6 := errors.New("Address family not supported by protocol")
+	noChain := errors.New("No chain/target/match by that name")
+	nftNoChain := errors.New("chain `DOCKER-USER' in table `filter' does not exist")
+	const forwardInsert = "ip6tables -I DOCKER-USER 1 -j MODULARNOST-FWD"
+	for _, tc := range []struct {
+		name                   string
+		failures               map[string]error
+		ipv6Disabled           bool
+		wantIPv6Error, wantErr error
+	}{
+		{name: "both families applied"},
+		{name: "IPv6 binary missing", failures: map[string]error{"ip6tables-restore": missingBinary}},
+		{name: "kernel IPv6 disabled", failures: map[string]error{"ip6tables-restore": noIPv6}, ipv6Disabled: true},
+		{name: "IPv6 restore failed", failures: map[string]error{"ip6tables-restore": busy}, wantIPv6Error: busy},
+		{name: "IPv6 input jump failed", failures: map[string]error{
+			"ip6tables -C INPUT -j MODULARNOST": busy, "ip6tables -I INPUT 1 -j MODULARNOST": busy,
+		}, wantIPv6Error: busy},
+		{name: "IPv6 Docker chain absent on legacy", failures: map[string]error{
+			"ip6tables -C DOCKER-USER -j MODULARNOST-FWD": noChain, forwardInsert: noChain, "ip6tables -S DOCKER-USER": noChain,
+		}},
+		{name: "IPv6 Docker chain absent on nftables", failures: map[string]error{
+			"ip6tables -C DOCKER-USER -j MODULARNOST-FWD": nftNoChain, forwardInsert: nftNoChain, "ip6tables -S DOCKER-USER": nftNoChain,
+		}},
+		{name: "IPv6 Docker jump insert blocked by lock", failures: map[string]error{
+			"ip6tables -C DOCKER-USER -j MODULARNOST-FWD": noChain, forwardInsert: busy,
+		}, wantIPv6Error: busy},
+		{name: "IPv4 restore failed", failures: map[string]error{"iptables-restore": busy}, wantErr: busy},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run, calls := recorder(tc.failures)
+			var state ruleState
+			ipv6Err, err := state.reconcile(t.Context(), Spec{}, run, nil, func() bool { return tc.ipv6Disabled })
+			if !errors.Is(err, tc.wantErr) || !errors.Is(ipv6Err, tc.wantIPv6Error) {
+				t.Errorf("reconcile: OK = %v, IPv6 error = %v, error = %v; want %v, %v, %v", err == nil, ipv6Err, err, tc.wantErr == nil, tc.wantIPv6Error, tc.wantErr)
+			}
+			if tc.wantErr != nil && slices.ContainsFunc(*calls, func(c call) bool { return strings.HasPrefix(c.name, "ip6tables") }) {
+				t.Error("IPv6 was attempted after an IPv4 failure")
+			}
+		})
+	}
+}
+
+func TestExecRunPreservesMissingBinaryError(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	err := execRun(t.Context(), "", "nonexistent-firewall-test-binary")
+	if !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("execRun error = %v, want %v", err, exec.ErrNotFound)
 	}
 }
 
@@ -75,7 +133,7 @@ func TestRulesAreAChainThatEndsInDropAndAlwaysKeepsSSH(t *testing.T) {
 			t.Errorf("port %s is allowed in the spec but not in the rules", port)
 		}
 	}
-	// The swarm's ports are open to peers only: with no peer, nothing mentions them.
+	// With no peers, the rules omit the management and VXLAN ports (2377 and 4789).
 	for _, l := range r {
 		if strings.Contains(l, "2377") || strings.Contains(l, "4789") {
 			t.Errorf("a swarm port with no peer: %s", l)
@@ -157,22 +215,23 @@ func TestParsePorts(t *testing.T) {
 
 type call struct{ stdin, name string }
 
-func recorder(failing map[string]bool) (runner, *[]call) {
+func recorder(failing map[string]error) (runner, *[]call) {
 	var calls []call
 	return func(_ context.Context, stdin, name string, args ...string) error {
 		key := name + " " + strings.Join(args, " ")
 		calls = append(calls, call{stdin, key})
-		if failing[key] || failing[name] {
-			return errors.New("failed")
+		if err := failing[key]; err != nil {
+			return err
 		}
-		return nil
+		return failing[name]
 	}, &calls
 }
 
 func TestApplyFillsTheChainBeforeTheJumpIsInserted(t *testing.T) {
-	run, calls := recorder(map[string]bool{
-		"iptables -C INPUT -j MODULARNOST": true, "ip6tables -C INPUT -j MODULARNOST": true,
-		"iptables -C DOCKER-USER -j MODULARNOST-FWD": true, "ip6tables -C DOCKER-USER -j MODULARNOST-FWD": true,
+	missing := errors.New("missing jump")
+	run, calls := recorder(map[string]error{
+		"iptables -C INPUT -j MODULARNOST": missing, "ip6tables -C INPUT -j MODULARNOST": missing,
+		"iptables -C DOCKER-USER -j MODULARNOST-FWD": missing, "ip6tables -C DOCKER-USER -j MODULARNOST-FWD": missing,
 	})
 	if err := apply(context.Background(), Spec{SSH: []int{22}}, run); err != nil {
 		t.Fatal(err)
@@ -208,11 +267,11 @@ func TestApplyDoesNotInsertASecondJump(t *testing.T) {
 }
 
 func TestApplyFailsOnIPv4AndToleratesNoIPv6(t *testing.T) {
-	run, _ := recorder(map[string]bool{"ip6tables-restore": true})
+	run, _ := recorder(map[string]error{"ip6tables-restore": exec.ErrNotFound})
 	if err := apply(context.Background(), Spec{}, run); err != nil {
 		t.Errorf("a kernel without IPv6 is not an error: %v", err)
 	}
-	run, calls := recorder(map[string]bool{"iptables-restore": true})
+	run, calls := recorder(map[string]error{"iptables-restore": errors.New("failed")})
 	if err := apply(context.Background(), Spec{}, run); err == nil {
 		t.Error("IPv4 not applied must be an error")
 	}

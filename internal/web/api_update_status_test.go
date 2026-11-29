@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,50 @@ import (
 	"modularnost/internal/docker"
 	"modularnost/internal/store"
 )
+
+func TestUpdatesReportsSchemaVersions(t *testing.T) {
+	path := t.TempDir() + "/panel.db"
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var binary int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&binary); err != nil {
+		t.Fatal(err)
+	}
+	ahead := binary + 1
+	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", ahead)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	admin, err := db.CreateUser("admin", "update-test-pass", store.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := db.CreateToken(admin.ID, "updates", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/updates", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	(&Server{DB: db}).Routes().ServeHTTP(rec, req)
+	var body map[string]any
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || body["schema_version"] != float64(ahead) || body["binary_schema_version"] != float64(binary) {
+		t.Fatalf("updates: %d %v, want schema versions (%d, %d)", rec.Code, body, ahead, binary)
+	}
+}
 
 func TestAPIUpdatesIncludesInstallSettings(t *testing.T) {
 	db, err := store.Open(t.TempDir() + "/panel.db")

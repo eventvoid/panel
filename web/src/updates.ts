@@ -2,16 +2,19 @@ import { useQuery } from "@tanstack/react-query";
 import { api, call } from "./api/client";
 import type { InstallSettings } from "./api/generated";
 
-// The server caches the check for hours; asking every few minutes only notices
-// a manual "check now" done from another tab.
 export function updateInProgress(state: string | undefined) {
   return state === "requested" || state === "updating" || state === "rolling_back";
+}
+
+export function schemaIsNewer(status: { schema_version: number; binary_schema_version: number }) {
+  return status.schema_version > status.binary_schema_version;
 }
 
 export function useUpdates(enabled: boolean, watch = false) {
   return useQuery({
     queryKey: ["updates"],
     queryFn: () => call(api.getUpdates()),
+    // The server caches release checks. Poll faster for a watched update with an active or unknown state.
     refetchInterval: ({ state }) => {
       const update = state.data?.last_update?.state;
       if (watch && updateInProgress(update)) return 3000;

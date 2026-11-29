@@ -50,8 +50,8 @@ type Checker struct {
 	lastErr   string
 }
 
-// New returns a checker for the running version; disabled makes it never
-// touch the network.
+// New returns a checker that fetches releases only when enabled is true and
+// the running version is a release tag.
 func New(current string, enabled bool) *Checker {
 	return &Checker{
 		current: current, enabled: enabled, url: feedURL,
@@ -146,7 +146,7 @@ func (c *Checker) Status() Status {
 		return st
 	}
 	for _, r := range c.releases {
-		// ponytail: tags that are not vX.Y.Z (rc, build metadata) are skipped, add when we publish them.
+		// Only vX.Y.Z tags are listed. Prerelease suffixes and build metadata are skipped.
 		if v, ok := parse(r.Tag); ok && compare(v, cur) > 0 {
 			st.Newer = append(st.Newer, r)
 		}

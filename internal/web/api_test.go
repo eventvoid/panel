@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,9 +10,11 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"modularnost/internal/docker"
 	"modularnost/internal/modules"
@@ -230,6 +233,53 @@ func TestOpenAPIIsCommitted(t *testing.T) {
 	}
 }
 
+func TestOpenAPIOperationAuthDescriptions(t *testing.T) {
+	rec := httptest.NewRecorder()
+	(&Server{}).Routes().ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/openapi.json", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("spec: %d", rec.Code)
+	}
+	var spec struct {
+		Paths map[string]map[string]struct {
+			OperationID string                `json:"operationId"`
+			Description string                `json:"description"`
+			Security    []map[string][]string `json:"security"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &spec); err != nil {
+		t.Fatal(err)
+	}
+	if len(spec.Paths) == 0 {
+		t.Fatal("spec has no paths")
+	}
+
+	descriptions := make(map[string]string)
+	for path, ops := range spec.Paths {
+		for method, op := range ops {
+			descriptions[op.OperationID] = op.Description
+			if len(op.Security) == 0 {
+				if op.Description != "No sign-in required." {
+					t.Errorf("%s %s: want public access description, got %q", method, path, op.Description)
+				}
+			} else if !strings.HasPrefix(op.Description, "Requires the ") {
+				t.Errorf("%s %s: missing required role in description %q", method, path, op.Description)
+			}
+		}
+	}
+	for _, tc := range []struct{ operation, description string }{
+		{"login", "No sign-in required."},
+		{"logout", "No sign-in required."},
+		{"stream-service-logs", "Requires the viewer role."},
+		{"run-module-action", "Requires the viewer role.\n\nThe module can require a higher role for the page or action."},
+		{"redeploy-service", "Requires the operator role."},
+		{"create-token", "Requires the admin role."},
+	} {
+		if got := descriptions[tc.operation]; got != tc.description {
+			t.Errorf("%s: description = %q, want %q", tc.operation, got, tc.description)
+		}
+	}
+}
+
 func signIn(t *testing.T, c *http.Client, base string) {
 	t.Helper()
 	status, body := send(t, c, "POST", base+"/api/v1/auth/login", "application/json", `{"username":"ann","password":"s3cret-pass"}`)
@@ -313,6 +363,65 @@ func TestToAPITaskStatsKeepsNodeErrors(t *testing.T) {
 	}
 }
 
+type statsAgentStub struct {
+	agentClient
+	stats func(context.Context, string) ([]docker.TaskStats, error)
+}
+
+func (s statsAgentStub) Stats(ctx context.Context, service string) ([]docker.TaskStats, error) {
+	return s.stats(ctx, service)
+}
+
+func TestStatsEndpointsKeepPartialMarker(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	user, err := db.CreateUser("ann", "s3cret-pass", store.RoleViewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := db.CreateToken(user.ID, "stats", store.RoleViewer, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := modules.NewRegistry(nil, "secret")
+	reg.Pin(modules.Module{Name: "m", Manifest: modules.Manifest{Permissions: []string{"stats:read"}}})
+	const discoveryError = "agent discovery failed: DNS unavailable"
+	s := &Server{DB: db, Modules: reg, Metrics: statsAgentStub{stats: func(_ context.Context, service string) ([]docker.TaskStats, error) {
+		return []docker.TaskStats{
+			{Node: "manager", Service: service, Slot: 1, Mem: 128},
+			{Node: "tasks.panel_agent", Err: discoveryError, Partial: true},
+		}, nil
+	}}}
+	handler := s.Routes()
+	for _, tc := range []struct{ name, path, errorField string }{
+		{"public", "/api/v1/stats", "error"},
+		{"module", "/internal/stats", "err"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path+"?service=web", nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("X-Panel-Module", "m")
+			req.Header.Set("X-Panel-Token", reg.Token("m"))
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			var rows []map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &rows); w.Code != http.StatusOK || err != nil || len(rows) != 2 {
+				t.Fatalf("stats response: %d %s", w.Code, w.Body)
+			}
+			_, hasPartial := rows[0]["partial"]
+			if rows[0]["node"] != "manager" || rows[0]["service"] != "web" || rows[0]["mem"] != float64(128) || hasPartial {
+				t.Errorf("local stats: %v", rows[0])
+			}
+			if rows[1]["node"] != "tasks.panel_agent" || rows[1][tc.errorField] != discoveryError || rows[1]["partial"] != true {
+				t.Errorf("discovery failure: %v", rows[1])
+			}
+		})
+	}
+}
+
 func TestAPIWebhooksAreAdminOnly(t *testing.T) {
 	c, base, db := apiServer(t)
 	if _, err := db.CreateUser("root", "root-pass-1", store.RoleAdmin); err != nil {
@@ -371,6 +480,16 @@ func TestToAPIModules(t *testing.T) {
 	}
 	if got[1].OK || got[1].Error != "could not load the module manifest" || got[1].Contributions == nil || got[1].Permissions == nil {
 		t.Fatalf("broken module must show a safe error and empty arrays: %+v", got[1])
+	}
+}
+
+func TestToAPIModulesShowsLabelError(t *testing.T) {
+	const reason = "panel.module.port must be a decimal port in the range 1–65535 without leading zeros"
+	got := toAPIModules([]modules.Module{{
+		Name: "broken", State: modules.StateError, Err: reason, LabelError: reason,
+	}})
+	if len(got) != 1 || got[0].OK || got[0].State != modules.StateError || got[0].Error != reason {
+		t.Fatalf("invalid module label should show its reason: %+v", got)
 	}
 }
 
@@ -510,6 +629,59 @@ func TestAPIStackDeployValidatesBeforeDocker(t *testing.T) {
 		if status, body := send(t, c, "PUT", base+tc.path, "application/json", tc.body); status != 422 {
 			t.Errorf("%s: %d %v", name, status, body)
 		}
+	}
+}
+
+func TestAPIStackActionsAbortOnStackReadError(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "deployed")
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\n: > \"$DEPLOY_MARKER\"\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("DEPLOY_MARKER", marker)
+	db, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	admin, err := db.CreateUser("admin", "admin-password", store.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := db.CreateToken(admin.ID, "test-admin", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DROP TABLE stacks"); err != nil {
+		t.Fatal(err)
+	}
+	handler := (&Server{DB: db}).Routes()
+
+	for _, tc := range []struct{ name, method, path, body string }{
+		{"deploy", http.MethodPut, "/api/v1/stacks/shop", `{"compose":"services: {}"}`},
+		{"redeploy", http.MethodPost, "/api/v1/stacks/shop/redeploy", `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			var body map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusInternalServerError || errorCode(body) != "internal" {
+				t.Errorf("response: %d %v", rec.Code, body)
+			}
+			if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("expected no Docker CLI invocation, marker stat: %v", err)
+			}
+			if events, err := db.RecentDeploys(10); err != nil || len(events) != 0 {
+				t.Errorf("expected no deploy history: %v %+v", err, events)
+			}
+		})
 	}
 }
 
