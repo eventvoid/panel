@@ -269,10 +269,7 @@ Putting the rules in the panel or the agent: they would need the host's network.
 
 ## Database (SQLite)
 
-SQLite stores panel-owned data: saved Compose, deploy history, webhooks,
-users and tokens, firewall rules, and encrypted registry credentials.
-Swarm remains the source for live state. The [migrations](../internal/store/migrations)
-define the schema.
+SQLite stores panel-owned data: saved Compose, deploy history, the audit log, webhooks, users and tokens, firewall rules, and encrypted registry credentials. Swarm remains the source for live state. The [migrations](../internal/store/migrations) define the schema.
 
 Run one panel replica. If the database volume is local to a node, pin the
 panel there. Back up the volume before upgrading and the registry encryption

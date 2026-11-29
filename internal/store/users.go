@@ -246,26 +246,32 @@ func (d *DB) CreateToken(userID int64, name, role string, ttl time.Duration) (st
 
 // UserByToken returns the user carrying the token's effective role.
 func (d *DB) UserByToken(token string) (User, error) {
+	u, _, err := d.UserByTokenWithID(token)
+	return u, err
+}
+
+func (d *DB) UserByTokenWithID(token string) (User, int64, error) {
 	var u User
+	var tokenID int64
 	var tokenRole string
 	var expires sql.NullTime
-	err := d.QueryRow(`SELECT u.id, u.username, u.role, t.role, t.expires_at
+	err := d.QueryRow(`SELECT u.id, u.username, u.role, t.id, t.role, t.expires_at
 		FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?`,
-		hashToken(token)).Scan(&u.ID, &u.Username, &u.Role, &tokenRole, &expires)
+		hashToken(token)).Scan(&u.ID, &u.Username, &u.Role, &tokenID, &tokenRole, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
-		return User{}, ErrNoUser
+		return User{}, 0, ErrNoUser
 	}
 	if err != nil {
-		return User{}, err
+		return User{}, 0, fmt.Errorf("look up token: %w", err)
 	}
 	if expires.Valid && expires.Time.Before(time.Now()) {
-		return User{}, ErrNoUser
+		return User{}, 0, ErrNoUser
 	}
 	// A token may narrow the user's rights, never widen them.
 	if tokenRole != "" && !AtLeast(tokenRole, u.Role) {
 		u.Role = tokenRole
 	}
-	return u, nil
+	return u, tokenID, nil
 }
 
 // RevokeSessions ends the user's browser sessions. Named API tokens stay: they
@@ -313,6 +319,9 @@ func (d *DB) RunTokenCleanup(ctx context.Context, interval time.Duration) {
 		case <-ticker.C:
 			if err := d.PurgeExpiredTokens(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("purging expired tokens: %v", err)
+			}
+			if err := d.PurgeAuditEvents(ctx); err != nil && ctx.Err() == nil {
+				log.Print(err)
 			}
 		}
 	}
