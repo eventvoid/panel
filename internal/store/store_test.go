@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"crypto/pbkdf2"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -364,6 +367,40 @@ func TestPasswordHashing(t *testing.T) {
 		if CheckPassword(bad, "x") {
 			t.Fatalf("garbage hash accepted: %q", bad)
 		}
+	}
+}
+
+func TestPasswordHashTestIterations(t *testing.T) {
+	hash, err := HashPassword("correct-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name string
+		hash string
+	}{
+		{name: "user", hash: hash},
+		{name: "unknown user", hash: dummyHash},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if !strings.HasPrefix(tt.hash, "pbkdf2-sha256$1000$") {
+				t.Error("hash does not record 1,000 PBKDF2-SHA256 iterations")
+			}
+		})
+	}
+}
+
+func TestPasswordHashProductionCompatibility(t *testing.T) {
+	const password = "correct-password"
+	salt := []byte("0123456789abcdef")
+	key, err := pbkdf2.Key(sha256.New, password, salt, 600_000, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b64 := base64.RawStdEncoding.EncodeToString
+	hash := fmt.Sprintf("pbkdf2-sha256$600000$%s$%s", b64(salt), b64(key))
+	if !CheckPassword(hash, password) {
+		t.Fatal("password rejected for a hash with 600,000 iterations")
 	}
 }
 
