@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -73,45 +72,59 @@ func catalogComposeFragment(data []byte) ([]byte, error) {
 	if decoder.Decode(new(any)) != io.EOF || len(fragment.Services) == 0 {
 		return nil, errors.New("module Compose files must contain one document with services")
 	}
-	for name := range fragment.Services {
-		if !ValidName(name) || len(name) > 32 {
-			return nil, fmt.Errorf("invalid module service name %q", name)
-		}
-	}
-	for name, secret := range fragment.Secrets {
-		if !ValidName(name) || !secret.External {
-			return nil, errors.New("catalog secret aliases must be declared external")
-		}
-	}
-	for alias, config := range fragment.Configs {
-		if !ValidName(alias) || !bundlePath.MatchString(config.File) {
-			return nil, errors.New("catalog configs must use relative bundle file paths")
-		}
-	}
-	for alias := range fragment.Volumes {
-		if !ValidName(alias) {
-			return nil, errors.New("invalid catalog volume alias")
-		}
+	if err := validateCatalogComposeAliases(fragment); err != nil {
+		return nil, err
 	}
 	for _, service := range fragment.Services {
-		for _, ref := range service.Configs {
-			if !ValidName(ref.Source) || !validAttachmentTarget(ref.Target, true) {
-				return nil, errors.New("catalog config references require a source alias and an absolute target")
-			}
-		}
-		for _, ref := range service.Secrets {
-			if !ValidName(ref.Source) || !validAttachmentTarget(ref.Target, false) {
-				return nil, errors.New("catalog secret references require a source alias and a target filename")
-			}
-		}
-		for _, volume := range service.Volumes {
-			if volume.Type != "volume" || !ValidName(volume.Source) || !validVolumeTarget(volume.Target) {
-				return nil, errors.New("catalog volumes require type volume, a source alias and an absolute target")
-			}
+		if err := validateCatalogComposeMounts(service); err != nil {
+			return nil, err
 		}
 	}
 	fragment.Version = "3.9"
 	return yaml.Marshal(fragment)
+}
+
+func validateCatalogComposeAliases(fragment catalogCompose) error {
+	for name := range fragment.Services {
+		if !ValidName(name) || len(name) > 32 {
+			return fmt.Errorf("invalid module service name %q", name)
+		}
+	}
+	for name, secret := range fragment.Secrets {
+		if !ValidName(name) || !secret.External {
+			return errors.New("catalog secret aliases must be declared external")
+		}
+	}
+	for alias, config := range fragment.Configs {
+		if !ValidName(alias) || !bundlePath.MatchString(config.File) {
+			return errors.New("catalog configs must use relative bundle file paths")
+		}
+	}
+	for alias := range fragment.Volumes {
+		if !ValidName(alias) {
+			return errors.New("invalid catalog volume alias")
+		}
+	}
+	return nil
+}
+
+func validateCatalogComposeMounts(service catalogService) error {
+	for _, ref := range service.Configs {
+		if !ValidName(ref.Source) || !validAttachmentTarget(ref.Target, true) {
+			return errors.New("catalog config references require a source alias and an absolute target")
+		}
+	}
+	for _, ref := range service.Secrets {
+		if !ValidName(ref.Source) || !validAttachmentTarget(ref.Target, false) {
+			return errors.New("catalog secret references require a source alias and a target filename")
+		}
+	}
+	for _, volume := range service.Volumes {
+		if volume.Type != "volume" || !ValidName(volume.Source) || !validVolumeTarget(volume.Target) {
+			return errors.New("catalog volumes require type volume, a source alias and an absolute target")
+		}
+	}
+	return nil
 }
 
 type CatalogStack struct {
@@ -148,7 +161,7 @@ func RenderCatalogStack(ctx context.Context, bundle ModuleBundle, spec CatalogSt
 		}
 		args = append(args, "--compose-file", dest)
 	}
-	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd := dockerCommand(ctx, args...)
 	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

@@ -4,6 +4,7 @@ import { api, call } from "../../api/client";
 import { atLeast, useMe } from "../../auth";
 import { formatBytes, memoryUse, shortDigest } from "../../format";
 import { useService } from "./Layout";
+import { Banner } from "../../components/Banner";
 import { Button } from "../../components/Button";
 import { useDialogs } from "../../components/Dialogs";
 import { Table } from "../../components/Table";
@@ -96,6 +97,9 @@ export function Overview() {
 
       <h2>Replicas</h2>
       {stats.isError && <p className="error">{stats.error.message}</p>}
+      {stats.data?.some((row) => row.partial) && (
+        <Banner tone="warning">Some nodes did not report; numbers cover only part of the cluster.</Banner>
+      )}
       {stats.data && stats.data.length === 0 && <p className="muted">No running replicas.</p>}
       {stats.data && stats.data.length > 0 && (
         <Table>

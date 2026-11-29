@@ -15,7 +15,7 @@
 ## What it does
 
 - Browse live Swarm stacks and services, inspect replicas, images and digests, stream logs by replica, and edit Traefik routing labels through a form.
-- Deploy saved Compose files, redeploy services from the registry, trigger updates from CI, and review deploy history. See the [operations guide](docs/operations.md).
+- Deploy saved Compose files, redeploy services from the registry, trigger updates from CI, and review deploy history and the [audit log](docs/operations.md#audit-log). See the [operations guide](docs/operations.md).
 - Manage [networks](docs/operations.md#networks), [nodes](docs/operations.md#nodes), and [Swarm secrets, configs and local volumes](docs/swarm-resources.md).
 - See current CPU and memory for replicas across the cluster or on a service page. Use Grafana or a module for metrics history and alerts. See the [resource sizing guide](docs/resource-tuning.md).
 
@@ -36,9 +36,7 @@ Let's Encrypt certificate and the panel behind it:
 curl -fsSL https://raw.githubusercontent.com/modularnost/panel/main/scripts/install.sh | sh
 ```
 
-It asks for the domain and for an email for Let's Encrypt; an empty email skips
-TLS and serves plain HTTP — for an internal network Let's Encrypt cannot reach.
-The admin password is printed once at the end.
+It asks for the domain and for an email for Let's Encrypt. For an internal network Let's Encrypt cannot reach, an empty email skips TLS and the installer warns that HTTP traffic is unencrypted. The admin password is printed once at the end.
 
 Run it as root.
 
@@ -59,7 +57,14 @@ and keys live in `/etc/modularnost`.
 | `EMAIL` | asked | Let's Encrypt account; empty means plain HTTP |
 | `PANEL_VERSION` | `latest` | image tag, see the table below |
 | `PANEL_IMAGE` | `ghcr.io/modularnost/panel:$PANEL_VERSION` | your own build |
+| `TRAEFIK_IMAGE` | `traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17` | Traefik image |
 | `PANEL_STACK` | `panel` | stack name |
+| `PANEL_INSTALL_MODE` | `standalone` | `existing-swarm` deploys to a running Swarm |
+| `PANEL_PORT` | `8080` | published HTTP port in `existing-swarm` mode |
+| `PANEL_CONFIG` | `/etc/modularnost` | directory for generated Compose and keys |
+| `PANEL_NETWORK` | `modularnost` | overlay network name in `standalone` mode |
+| `PANEL_INSTALL_LOG` | `/var/log/modularnost-install.log` | installer log path |
+| `PANEL_ADMIN_PASSWORD` | generated | initial admin password |
 | `ADVERTISE_ADDR` | detected | swarm address, if the host has several |
 | `FIREWALL` | `on` | `off` leaves the host's firewall as it was, see [Ports](#ports) |
 | `FIREWALL_ALLOW` | | more ports to keep reachable, `10050/tcp,53/udp`; read on the first install only, later use the Ports page |
@@ -71,6 +76,8 @@ and the swarm's own ports (2377, 7946, 4789 and ESP) answer only to the nodes of
 the cluster. A small service on every node, `firewall`, keeps one iptables chain
 of its own, `MODULARNOST`, in step with the panel; it holds `NET_ADMIN` and the
 host's network and nothing else, and listens on nothing.
+
+The **Nodes** page shows **IPv6 rules not applied** and the error when a node applies its IPv4 rules but fails to apply IPv6 rules.
 
 | Port | Open to | |
 | --- | --- | --- |
@@ -93,25 +100,18 @@ that publishes 5432 is therefore unreachable from outside until an admin opens
 Containers reach each other and the outside as before. Prefer routing HTTP
 through Traefik over publishing a port.
 
-To add a server, open **Nodes**, **Add a server**, give its address and run the
-command it shows on that server. The address is allowed for a day or until the
-node appears in the swarm. Between servers of different providers a private
-network or WireGuard (`ADVERTISE_ADDR`) is still the better way. The overlay
-network is created encrypted, which costs nothing on one node. That needs the
-kernel's IPsec (`esp4`); some images switch it off, and the installer then creates
-the network plain and says so. Traffic between servers is then not encrypted: use a
-private network or WireGuard (`ADVERTISE_ADDR`) there.
+See [Nodes](docs/operations.md#nodes) to allow a server through the firewall and join it to the Swarm. Between servers of different providers, use a private network or WireGuard (`ADVERTISE_ADDR`). The overlay network is created encrypted, which costs nothing on one node. Encryption needs the kernel's IPsec (`esp4`). If the kernel image disables it, the installer reports that it created a plain network. Traffic between servers is then unencrypted, so use a private network or WireGuard there.
 
-The rules live in the kernel: a stopped service leaves them in place, a reboot
-clears them until the service is back (some seconds), and `uninstall.sh` removes
-the chain on the node it runs on.
+The rules live in the kernel: a stopped service leaves them in place, a reboot clears them until the service is back (some seconds), and `uninstall.sh` removes the chains on the node it runs on.
 
 To remove it again — the swarm and other stacks are left alone:
 
 ```sh
-sudo sh scripts/uninstall.sh            # keeps the database and certificates
-sudo sh scripts/uninstall.sh --purge    # deletes them too
+sudo sh scripts/uninstall.sh
+sudo sh scripts/uninstall.sh --purge
 ```
+
+By default, uninstall keeps the database, any certificates, the configuration directory and the panel network. With `--purge`, it deletes the database, any certificates and the configuration directory (including the key for saved registry credentials), and removes the panel network.
 
 ### Existing Swarm
 
@@ -152,7 +152,7 @@ hostname targeting container port `8080`. Keep the panel and agents on their
 shared stack network. Set `PANEL_AGENT_SERVICE` to `<stack-name>_agent` if
 the stack is named anything other than `panel`.
 
-On a cluster with multiple managers, pin the panel to the manager that holds its SQLite volume. See [panel update and roll back](docs/operations.md#panel-update-and-roll-back) for updating a manual deployment.
+On a cluster with multiple managers, pin the panel to the manager that holds its SQLite volume to prevent Swarm from starting it on another manager, where it can open an empty database, create a new admin, and show no deploy history. See [panel update and roll back](docs/operations.md#panel-update-and-roll-back) for updating a manual deployment.
 
 ### Image tags and settings
 
@@ -197,13 +197,18 @@ still permits Docker API calls. Keep the socket private.
 | Variable | Default | |
 | --- | --- | --- |
 | `PANEL_ADDR` | `:8080` | |
-| `PANEL_DB` | `modularnost.db` | SQLite file |
+| `PANEL_DB` | `/data/modularnost.db` in the image, `modularnost.db` when run from source | SQLite file |
 | `PANEL_ADMIN_USER` | `admin` | first start only |
 | `PANEL_ADMIN_PASSWORD` | generated | first start only |
 | `PANEL_MODULE_SECRET` | new on every start | signs module and agent tokens; pin it if you run agents |
 | `PANEL_AGENT_SERVICE` | unset | agent service name, e.g. `panel_agent`; unset means single-node |
 | `PANEL_AGENT_PORT` | `8080` | port the agents listen on |
-| `PANEL_MODE` | unset | `agent` runs this binary as a node agent instead of the panel |
+| `PANEL_MODE` | unset (panel) | `agent` reports node stats, `firewall` applies node firewall rules, `firewall-clear` removes those rules and exits |
+| `PANEL_NODE` | Docker node name for the agent, OS hostname for the firewall | node name reported to the panel |
+| `PANEL_CORE_URL` | unset | panel URL required in `firewall` mode |
+| `PANEL_FIREWALL_SSH` | unset | comma-separated SSH ports to keep open in addition to `22` |
+| `PANEL_FIREWALL_KEEP` | unset | initial allowed ports, e.g. `10050/tcp,53/udp` |
+| `PANEL_NETWORK` | detected | overrides the default network for modules |
 | `PANEL_UPDATE_CHECK` | on | `off` stops the panel from asking GitHub for new releases |
 | `PANEL_STACK_FILE` | unset | the installer's compose file, mounted into the panel: an update from the panel retags its image lines |
 | `PANEL_REGISTRY_KEY_FILE` | unset | path to a file with a 32-byte hex key for saved private registry tokens |
@@ -223,7 +228,13 @@ the installer disables its health check.
 
 Modules are separate Swarm services that the panel discovers by labels. Administrators can browse **Modules → Catalog** or use **Install from image** for third-party and private images. See the [module catalog](docs/catalog.md) to install modules and the [module contract and service labels](docs/modules.md#service-labels) to write one.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the project workflow and [Architecture](docs/architecture.md) for design decisions and development notes.
+## Project links
+
+See the [documentation index](docs/README.md) for the guides, [CONTRIBUTING.md](CONTRIBUTING.md) for the project workflow, and [Architecture](docs/architecture.md) for design decisions and development notes.
+
+The [GitHub Releases page](https://github.com/modularnost/panel/releases) is the changelog.
+
+See [SECURITY.md](SECURITY.md) to report a vulnerability privately.
 
 ## License
 

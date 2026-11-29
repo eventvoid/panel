@@ -121,7 +121,14 @@ export function Nodes() {
               </td>
               <td className="mono">{n.address ?? ""}</td>
               <td>
-                <Chip tone={n.firewall === "applied" ? "ok" : n.firewall === "failed" ? "bad" : ""}>{n.firewall}</Chip>
+                {n.firewall === "ipv6_failed" ? (
+                  <>
+                    <Chip tone="bad">IPv6 rules not applied</Chip>
+                    <div className="muted" style={{ overflowWrap: "anywhere" }}>{n.ipv6_error}</div>
+                  </>
+                ) : (
+                  <Chip tone={n.firewall === "applied" ? "ok" : n.firewall === "failed" ? "bad" : ""}>{n.firewall}</Chip>
+                )}
               </td>
               <td className="muted">
                 {n.engine} {n.os}

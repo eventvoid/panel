@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -31,6 +32,9 @@ func (s *Server) authenticatePassword(r *http.Request, name, pass string) (store
 	defer s.passwordChecks.Add(-1)
 	u, err := s.DB.Authenticate(name, pass)
 	finish(errors.Is(err, store.ErrNoUser), err == nil)
+	if err == nil {
+		setAuditActor(r, u.Username, "user")
+	}
 	return u, 0, err
 }
 
@@ -41,11 +45,13 @@ type ctxKey struct{}
 func (s *Server) identify(r *http.Request) (store.User, bool) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		if u, err := s.DB.UserByToken(c.Value); err == nil {
+			setAuditActor(r, u.Username, "user")
 			return u, true
 		}
 	}
 	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-		if u, err := s.DB.UserByToken(token); err == nil {
+		if u, id, err := s.DB.UserByTokenWithID(token); err == nil {
+			setAuditActor(r, fmt.Sprintf("%s (token#%d)", u.Username, id), "token")
 			return u, true
 		}
 	}
@@ -86,14 +92,21 @@ func (s *Server) sessionCookieAttrs(r *http.Request) *http.Cookie {
 		Name:     sessionCookie,
 		Path:     "/",
 		HttpOnly: true,
-		Secure: r.TLS != nil || (isTrusted(peerAddr(r.RemoteAddr), s.TrustedProxies) &&
-			r.Header.Get("X-Forwarded-Proto") == "https"),
+		Secure:   s.isHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 	}
 }
 
+func (s *Server) isHTTPS(r *http.Request) bool {
+	return r.TLS != nil || (isTrusted(peerAddr(r.RemoteAddr), s.TrustedProxies) &&
+		r.Header.Get("X-Forwarded-Proto") == "https")
+}
+
 func (s *Server) revokeSession(r *http.Request) error {
 	if c, err := r.Cookie(sessionCookie); err == nil {
+		if u, err := s.DB.UserByToken(c.Value); err == nil {
+			setAuditActor(r, u.Username, "user")
+		}
 		return s.DB.DeleteTokenByValue(c.Value)
 	}
 	return nil
