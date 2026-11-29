@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/api/types/swarm"
@@ -66,6 +67,9 @@ func TestBuildKitRejectsUnapprovedRecipe(t *testing.T) {
 	bundle := ModuleBundle{Files: map[string][]byte{"buildkit-worker.json": []byte(`{"schema_version":1,"image":"untrusted"}`)}}
 	if _, err := approvedBuildKitRecipe(bundle); err == nil {
 		t.Fatal("accepted an unapproved worker recipe")
+	}
+	if id, err := (&Client{}).ProvisionBuildKit(t.Context(), bundle, "build", "manager", "cache"); id != "" || !errdefs.IsInvalidArgument(err) {
+		t.Fatalf("provisioning unapproved recipe returned %q, %v", id, err)
 	}
 }
 

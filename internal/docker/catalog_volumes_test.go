@@ -151,7 +151,7 @@ func awaitVolumeTask(t *testing.T, c *Client, service, node, old string) swarm.T
 func execVolumeFixture(t *testing.T, host, container string, command ...string) string {
 	t.Helper()
 	args := append([]string{"--host", host, "exec", container}, command...)
-	out, err := exec.CommandContext(t.Context(), "docker", args...).CombinedOutput()
+	out, err := dockerCommand(t.Context(), args...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("worker fixture command: %v: %s", err, out)
 	}

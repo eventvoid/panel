@@ -23,14 +23,28 @@ const catalogFixture = `{"schema_version":1,"modules":[{
 func TestCatalogValidation(t *testing.T) {
 	for _, test := range []struct{ old, new string }{
 		{`"schema_version":1`, `"schema_version":2`},
+		{`"id":"metrics"`, `"id":"bad/name"`},
+		{`"title":"Metrics"`, `"title":" "`},
+		{`"summary":"Historical metrics"`, `"summary":" "`},
+		{`"maintainer":"Modularnost"`, `"maintainer":" "`},
+		{`"requires":{"contract":3`, `"docs_url":"http://example.org/docs","requires":{"contract":3`},
+		{`"contract":3`, `"contract":0`},
+		{`"min_panel_version":"0.7.0"`, `"min_panel_version":"v0.7.0"`},
 		{`"/data"`, `"/data/../other"`},
 		{`"0.4.0"`, `"0.4"`},
+		{`["stats:read"]`, `null`},
+		{`"stats:read"`, `"stats/read"`},
 		{`"stats:read"`, `"stats:read","stats:read"`},
 		{`"https://example.org/metrics"`, `"javascript:alert(1)"`},
 		{`"permissions"`, `"unknown"`},
 		{`"kind":"swarm_service"`, `"kind":"swarm_service","unknown":true`},
+		{`"kind":"swarm_service"`, `"kind":"swarm_service","port":-1`},
+		{`"kind":"swarm_service"`, `"kind":"swarm_service","port":65536`},
+		{`"kind":"swarm_service"`, `"kind":"swarm_service","instructions_url":"https://example.org/docs"`},
 		{`"kind":"swarm_service"`, `"kind":""`},
 		{`"id":"metrics"`, `"screenshots":[{"path":"screenshots/other/a.png","alt":"A"}],"id":"metrics"`},
+		{`"id":"metrics"`, `"screenshots":[{"path":"screenshots/metrics/sub/a.png","alt":"A"}],"id":"metrics"`},
+		{`"id":"metrics"`, `"screenshots":[{"path":"screenshots/metrics/a.png","alt":" "}],"id":"metrics"`},
 	} {
 		if _, err := decodeCatalog([]byte(strings.Replace(catalogFixture, test.old, test.new, 1))); err == nil {
 			t.Errorf("accepted %s", test.new)
@@ -49,6 +63,39 @@ func TestCatalogValidation(t *testing.T) {
 	edited.Install.Version = "0.4.1"
 	if edited.Revision() == e.Revision() {
 		t.Fatal("install changes must invalidate confirmations")
+	}
+}
+
+func TestCatalogManualInstall(t *testing.T) {
+	entries, err := decodeCatalog([]byte(catalogFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := entries[0]
+	entry.DocsURL = "https://example.org/docs"
+	entry.Permissions = []string{}
+	entry.Screenshots = []CatalogScreenshot{{Path: "screenshots/metrics/dashboard.png", Alt: "Dashboard"}}
+	const instructions = "https://example.org/install"
+	for _, tt := range []struct {
+		name    string
+		install CatalogInstall
+		valid   bool
+	}{
+		{name: "instructions only", install: CatalogInstall{InstructionsURL: instructions}, valid: true},
+		{name: "missing instructions"},
+		{name: "non HTTPS instructions", install: CatalogInstall{InstructionsURL: "http://example.org/install"}},
+		{name: "image", install: CatalogInstall{InstructionsURL: instructions, Image: entry.Install.Image}},
+		{name: "version", install: CatalogInstall{InstructionsURL: instructions, Version: entry.Install.Version}},
+		{name: "port", install: CatalogInstall{InstructionsURL: instructions, Port: 8080}},
+		{name: "data volume", install: CatalogInstall{InstructionsURL: instructions, DataVolume: entry.Install.DataVolume}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			entry.Install = tt.install
+			entry.Install.Kind = "manual"
+			if got := entry.valid(); got != tt.valid {
+				t.Fatalf("valid() = %t, want %t", got, tt.valid)
+			}
+		})
 	}
 }
 
@@ -90,6 +137,8 @@ func TestCatalogSwarmStack(t *testing.T) {
 	for _, test := range []struct{ old, new string }{
 		{"builder-module@", "builder-module:latest@"},
 		{`"kind":"swarm_stack"`, `"kind":"swarm_stack","port":8080`},
+		{`"kind":"swarm_stack"`, `"kind":"swarm_stack","data_volume":{"mount_path":"/data"}`},
+		{`"kind":"swarm_stack"`, `"kind":"swarm_stack","instructions_url":"https://example.org/docs"`},
 	} {
 		if _, err := decodeCatalog([]byte(strings.Replace(entry, test.old, test.new, 1))); err == nil {
 			t.Errorf("accepted %s", test.new)

@@ -57,7 +57,7 @@ func (c *Client) Secrets(ctx context.Context) ([]Secret, error) {
 }
 
 func (c *Client) CreateSecret(ctx context.Context, name string, data []byte) (string, error) {
-	if !ValidName(name) || len(data) == 0 || len(data) > 500<<10 {
+	if !validResourceNameAndSize(name, len(data)) {
 		return "", fmt.Errorf("%w: invalid secret name or size", errdefs.ErrInvalidArgument)
 	}
 	out, err := c.api.SecretCreate(ctx, client.SecretCreateOptions{Spec: swarm.SecretSpec{
@@ -74,6 +74,10 @@ func (c *Client) RemoveSecret(ctx context.Context, id string) error {
 func (c *Client) secretReference(ctx context.Context, id string) (swarm.Secret, error) {
 	out, err := c.api.SecretInspect(ctx, id, client.SecretInspectOptions{})
 	return out.Secret, err
+}
+
+func validResourceNameAndSize(name string, size int) bool {
+	return ValidName(name) && size > 0 && size <= 500<<10
 }
 
 func validAttachmentTarget(target string, absolute bool) bool {

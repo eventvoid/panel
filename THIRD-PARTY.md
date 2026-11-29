@@ -72,8 +72,9 @@ The published image is not just the binary:
 
 | | License |
 | --- | --- |
-| Alpine Linux base and its packages | mostly MIT/BSD; musl is MIT |
+| Alpine Linux base | BusyBox (GPL-2.0), musl (MIT), other packages (various) |
 | `docker-cli`, installed for `docker stack deploy` | Apache-2.0 |
+| `iptables`, `ip6tables` | GPL-2.0-or-later |
 
 Each carries its own license texts inside the image, at
 `/usr/share/licenses` and in the apk database. This file does not reproduce

@@ -13,7 +13,7 @@ func TestSPAHandler(t *testing.T) {
 		"assets/app.js": {Data: []byte("console.log(1)")},
 		"favicon.svg":   {Data: []byte("<svg/>")},
 	}
-	h := spaHandler(fsys)
+	h := (&Server{}).spaHandler(fsys)
 	get := func(path string) (int, string, string) {
 		rec := httptest.NewRecorder()
 		h(rec, httptest.NewRequest("GET", path, nil))
@@ -46,14 +46,43 @@ func TestSPAHandler(t *testing.T) {
 
 func TestSPAHandlerWithoutABuild(t *testing.T) {
 	rec := httptest.NewRecorder()
-	spaHandler(fstest.MapFS{".gitkeep": {}})(rec, httptest.NewRequest("GET", "/", nil))
+	(&Server{}).spaHandler(fstest.MapFS{".gitkeep": {}})(rec, httptest.NewRequest("GET", "/", nil))
 	if rec.Code != 404 || !strings.Contains(rec.Body.String(), "not built") {
 		t.Fatalf("%d %q", rec.Code, rec.Body.String())
 	}
 }
 
+func TestSPAHSTS(t *testing.T) {
+	proxies, err := ParseProxies("192.0.2.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{TrustedProxies: proxies}).Routes()
+	for _, tc := range []struct {
+		name, url, peer, proto, want string
+	}{
+		{"plain HTTP", "http://panel/", "192.0.2.20:1234", "", ""},
+		{"TLS", "https://panel/", "192.0.2.20:1234", "", "max-age=31536000"},
+		{"trusted proxy", "http://panel/", "192.0.2.10:1234", "https", "max-age=31536000"},
+		{"untrusted peer", "http://panel/", "192.0.2.20:1234", "https", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest("GET", tc.url, nil)
+			req.RemoteAddr = tc.peer
+			if tc.proto != "" {
+				req.Header.Set("X-Forwarded-Proto", tc.proto)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if got := rec.Result().Header.Get("Strict-Transport-Security"); got != tc.want {
+				t.Errorf("Strict-Transport-Security = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSPAAssetEncodingNegotiation(t *testing.T) {
-	h := spaHandler(fstest.MapFS{
+	h := (&Server{}).spaHandler(fstest.MapFS{
 		"assets/app.js":    {Data: []byte("plain")},
 		"assets/app.js.gz": {Data: []byte("compressed")},
 	})
