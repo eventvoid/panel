@@ -77,7 +77,7 @@ func (c *Client) configAttachments(ctx context.Context) (map[string][]ConfigAtta
 }
 
 func (c *Client) CreateConfig(ctx context.Context, name string, data []byte) (string, error) {
-	if !ValidName(name) || len(data) == 0 || len(data) > 500<<10 {
+	if !validResourceNameAndSize(name, len(data)) {
 		return "", fmt.Errorf("%w: invalid config name or size", errdefs.ErrInvalidArgument)
 	}
 	out, err := c.api.ConfigCreate(ctx, client.ConfigCreateOptions{Spec: swarm.ConfigSpec{

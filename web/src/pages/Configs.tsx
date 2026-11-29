@@ -12,12 +12,11 @@ import { Select } from "../components/Select";
 import { Table } from "../components/Table";
 import { TextField } from "../components/TextField";
 import { configTarget, readConfigData } from "../configData";
-import { isStandaloneService, resourceJSONBytes, resourceMaxBytes, resourceNamePattern } from "../swarmResources";
+import { attachmentKey, isStandaloneService, resourceJSONBytes, resourceMaxBytes, resourceNamePattern, setResourceReferences } from "../swarmResources";
 
 const configQuery = { queryKey: ["configs"], queryFn: () => call(api.listConfigs()) } as const;
 const serviceQuery = { queryKey: ["services"], queryFn: () => call(api.listServices()) } as const;
 const configPath = (id: string) => "/configs/" + encodeURIComponent(id);
-const attachmentKey = (ref: ConfigAttachment) => JSON.stringify([ref.service, ref.target]);
 
 export function Configs() {
   const { id } = useParams();
@@ -154,26 +153,14 @@ function ConfigDetails({ id }: { id: string }) {
     setSelection(new Set(editable.map(attachmentKey)));
   }
 
-  async function setReferences(refs: ConfigAttachment[], resource?: string) {
-    const [rows, currentServices] = await Promise.all([configQuery.queryFn(), serviceQuery.queryFn()]);
-    const current = rows.find((row) => row.id === id);
-    if (resource && !rows.some((row) => row.id === resource)) throw new Error("The replacement is no longer available.");
-    const byName = new Map(currentServices.map((service) => [service.name, service]));
-    const failed: string[] = [];
-    for (const ref of refs) {
-      const service = byName.get(ref.service);
-      try {
-        if (!service || service.stack || !current?.attachments.some((candidate) => attachmentKey(candidate) === attachmentKey(ref))) {
-          throw new Error("Attachment changed.");
-        }
-        await call(api.setServiceConfig(service.id, { target: ref.target, resource }));
-      } catch {
-        failed.push(`${ref.service} (${ref.target})`);
-      }
-    }
-    const updated = refs.length - failed.length;
-    if (failed.length) throw new Error(`Updated ${updated} of ${refs.length} attachments. Could not update ${failed.join(", ")}.`);
-    return resource ? `Replaced ${updated} ${updated === 1 ? "attachment" : "attachments"}.` : "Config detached.";
+  function setReferences(refs: ConfigAttachment[], replacement?: string) {
+    return setResourceReferences(refs, {
+      id, replacement,
+      listResources: configQuery.queryFn,
+      listServices: serviceQuery.queryFn,
+      update: (serviceID, target, resource) => call(api.setServiceConfig(serviceID, { target, resource })),
+      messages: { unavailable: "The replacement is no longer available.", replaced: "Replaced", detached: "Config detached." },
+    });
   }
 
   function download() {

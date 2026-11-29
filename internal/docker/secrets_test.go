@@ -14,6 +14,29 @@ import (
 	"github.com/moby/moby/client"
 )
 
+func TestValidResourceNameAndSize(t *testing.T) {
+	for _, tt := range []struct {
+		label string
+		name  string
+		size  int
+		valid bool
+	}{
+		{label: "minimum size", name: "app-config.v2", size: 1, valid: true},
+		{label: "maximum size and name length", name: strings.Repeat("a", 63), size: 500 * 1024, valid: true},
+		{label: "oversized data", name: "app", size: 500*1024 + 1},
+		{label: "empty data", name: "app", size: 0},
+		{label: "invalid name", name: "app/config", size: 1},
+		{label: "empty name", name: "", size: 1},
+		{label: "long name", name: strings.Repeat("a", 64), size: 1},
+	} {
+		t.Run(tt.label, func(t *testing.T) {
+			if got := validResourceNameAndSize(tt.name, tt.size); got != tt.valid {
+				t.Errorf("validResourceNameAndSize(%q, %d) = %t, want %t", tt.name, tt.size, got, tt.valid)
+			}
+		})
+	}
+}
+
 func fixtureService(t *testing.T) (*Client, string, string) {
 	t.Helper()
 	image := os.Getenv("PANEL_SWARM_FIXTURE")
