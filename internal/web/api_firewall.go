@@ -208,7 +208,7 @@ type firewallPeersOutput struct {
 }
 
 func (s *Server) registerFirewall(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 	s.registerFirewallPorts(api, admin)
 
 	huma.Register(api, huma.Operation{

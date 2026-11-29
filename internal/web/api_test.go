@@ -230,6 +230,53 @@ func TestOpenAPIIsCommitted(t *testing.T) {
 	}
 }
 
+func TestOpenAPIOperationAuthDescriptions(t *testing.T) {
+	rec := httptest.NewRecorder()
+	(&Server{}).Routes().ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/openapi.json", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("spec: %d", rec.Code)
+	}
+	var spec struct {
+		Paths map[string]map[string]struct {
+			OperationID string                `json:"operationId"`
+			Description string                `json:"description"`
+			Security    []map[string][]string `json:"security"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &spec); err != nil {
+		t.Fatal(err)
+	}
+	if len(spec.Paths) == 0 {
+		t.Fatal("spec has no paths")
+	}
+
+	descriptions := make(map[string]string)
+	for path, ops := range spec.Paths {
+		for method, op := range ops {
+			descriptions[op.OperationID] = op.Description
+			if len(op.Security) == 0 {
+				if op.Description != "No sign-in required." {
+					t.Errorf("%s %s: want public access description, got %q", method, path, op.Description)
+				}
+			} else if !strings.HasPrefix(op.Description, "Requires the ") {
+				t.Errorf("%s %s: missing required role in description %q", method, path, op.Description)
+			}
+		}
+	}
+	for _, tc := range []struct{ operation, description string }{
+		{"login", "No sign-in required."},
+		{"logout", "No sign-in required."},
+		{"stream-service-logs", "Requires the viewer role."},
+		{"run-module-action", "Requires the viewer role.\n\nThe module can require a higher role for the page or action."},
+		{"redeploy-service", "Requires the operator role."},
+		{"create-token", "Requires the admin role."},
+	} {
+		if got := descriptions[tc.operation]; got != tc.description {
+			t.Errorf("%s: description = %q, want %q", tc.operation, got, tc.description)
+		}
+	}
+}
+
 func signIn(t *testing.T, c *http.Client, base string) {
 	t.Helper()
 	status, body := send(t, c, "POST", base+"/api/v1/auth/login", "application/json", `{"username":"ann","password":"s3cret-pass"}`)

@@ -101,7 +101,7 @@ type webhookListOutput struct {
 }
 
 func (s *Server) registerModules(api huma.API, viewer huma.Middlewares) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "list-modules", Method: http.MethodGet, Path: "/api/v1/modules",

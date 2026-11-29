@@ -56,8 +56,8 @@ func (s *Server) lockStack(name string) func() {
 }
 
 func (s *Server) registerStackActions(api huma.API) {
-	operator := huma.Middlewares{s.humaAuth(api, store.RoleOperator)}
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	operator := s.humaAuth(api, store.RoleOperator)
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "deploy-stack", Method: http.MethodPut, Path: "/api/v1/stacks/{name}",

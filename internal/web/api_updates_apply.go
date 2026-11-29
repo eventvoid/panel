@@ -31,7 +31,7 @@ type updateStartedOutput struct{ Body apiUpdateStarted }
 const panelUpdateDelay = time.Second
 
 func (s *Server) registerUpdateApply(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "apply-update", Method: http.MethodPost, Path: "/api/v1/updates/apply",
