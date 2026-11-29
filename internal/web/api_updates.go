@@ -21,14 +21,16 @@ type apiRelease struct {
 }
 
 type apiUpdates struct {
-	Current      string            `json:"current"`
-	ReleaseBuild bool              `json:"release_build" doc:"False for edge and dev builds, which never list releases"`
-	Enabled      bool              `json:"enabled" doc:"False when PANEL_UPDATE_CHECK=off"`
-	CheckedAt    *time.Time        `json:"checked_at,omitempty" doc:"The last successful check; absent before the first one"`
-	Error        string            `json:"error,omitempty" doc:"Why the last check failed; releases are from the check before it"`
-	StackFile    bool              `json:"stack_file" doc:"True when the panel can keep its stack file in step with an update"`
-	Releases     []apiRelease      `json:"releases" doc:"Releases newer than the running version, newest first" nullable:"false"`
-	LastUpdate   *apiUpdateAttempt `json:"last_update,omitempty"`
+	Current             string            `json:"current"`
+	ReleaseBuild        bool              `json:"release_build" doc:"False for edge and dev builds, which never list releases"`
+	Enabled             bool              `json:"enabled" doc:"False when PANEL_UPDATE_CHECK=off"`
+	CheckedAt           *time.Time        `json:"checked_at,omitempty" doc:"The last successful check; absent before the first one"`
+	Error               string            `json:"error,omitempty" doc:"Why the last check failed; releases are from the check before it"`
+	StackFile           bool              `json:"stack_file" doc:"True when the panel can keep its stack file in step with an update"`
+	Releases            []apiRelease      `json:"releases" doc:"Releases newer than the running version, newest first" nullable:"false"`
+	LastUpdate          *apiUpdateAttempt `json:"last_update,omitempty"`
+	SchemaVersion       int               `json:"schema_version" doc:"The database schema version at startup"`
+	BinarySchemaVersion int               `json:"binary_schema_version" doc:"The latest schema version supported by this panel"`
 }
 
 type updatesOutput struct{ Body apiUpdates }
@@ -59,6 +61,7 @@ func (s *Server) updateStatus() updates.Status {
 
 func (s *Server) updatesOutput(ctx context.Context) (*updatesOutput, error) {
 	out := toAPIUpdates(s.updateStatus(), s.hasStackFile())
+	out.SchemaVersion, out.BinarySchemaVersion = s.DB.SchemaVersions()
 	last, err := s.lastUpdate(ctx, out.Current)
 	if err != nil {
 		return nil, err
@@ -68,7 +71,7 @@ func (s *Server) updatesOutput(ctx context.Context) (*updatesOutput, error) {
 }
 
 func (s *Server) registerUpdates(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "get-updates", Method: http.MethodGet, Path: "/api/v1/updates",

@@ -129,7 +129,7 @@ export function Stack() {
       )}
 
       {admin && s.self && (
-        <p className="muted">This is the panel's own stack. It is managed by the installer (install.sh).</p>
+        <p className="muted">This is the panel's own stack.</p>
       )}
       {admin && !s.self && (
         <>
