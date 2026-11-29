@@ -14,6 +14,10 @@
         ],
         "type": "object"
       },
+      "ApproveModulePermissions": {
+        "additionalProperties": false,
+        "type": "object"
+      },
       "AuditEvent": {
         "additionalProperties": false,
         "properties": {
@@ -540,6 +544,30 @@
         ],
         "type": "object"
       },
+      "InstallSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "port": {
+            "type": "string"
+          },
+          "stack": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "stack",
+          "port",
+          "config"
+        ],
+        "type": "object"
+      },
       "Join": {
         "additionalProperties": false,
         "properties": {
@@ -782,6 +810,16 @@
       "Module": {
         "additionalProperties": false,
         "properties": {
+          "approved_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "catalog_managed": {
+            "description": "Whether the catalog controls approvals",
+            "type": "boolean"
+          },
           "contributions": {
             "items": {
               "$ref": "#/components/schemas/Contribution"
@@ -798,7 +836,19 @@
           "ok": {
             "type": "boolean"
           },
+          "pending_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "requested_permissions": {
             "items": {
               "type": "string"
             },
@@ -828,7 +878,11 @@
           "ok",
           "state",
           "contributions",
-          "permissions"
+          "permissions",
+          "requested_permissions",
+          "approved_permissions",
+          "pending_permissions",
+          "catalog_managed"
         ],
         "type": "object"
       },
@@ -2279,6 +2333,10 @@
             "description": "Why the last check failed; releases are from the check before it",
             "type": "string"
           },
+          "install": {
+            "$ref": "#/components/schemas/InstallSettings",
+            "description": "Settings for a manual installer update, with empty strings for unknown values"
+          },
           "last_update": {
             "$ref": "#/components/schemas/UpdateAttempt"
           },
@@ -2308,6 +2366,7 @@
           "release_build",
           "enabled",
           "stack_file",
+          "install",
           "releases",
           "schema_version",
           "binary_schema_version"
@@ -2876,6 +2935,18 @@
               "default": 100,
               "format": "int64",
               "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Return deploys with IDs below this ID",
+            "explode": false,
+            "in": "query",
+            "name": "before_id",
+            "schema": {
+              "description": "Return deploys with IDs below this ID",
+              "format": "int64",
               "minimum": 1,
               "type": "integer"
             }
@@ -3934,6 +4005,194 @@
           }
         ],
         "summary": "The document of a module's ui page"
+      }
+    },
+    "/api/v1/modules/{name}/permissions": {
+      "delete": {
+        "description": "Requires the admin role.",
+        "operationId": "revoke-module-permissions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Revoke the approved permissions of a non-catalog module"
+      },
+      "put": {
+        "description": "Requires the admin role.",
+        "operationId": "approve-module-permissions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveModulePermissions"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Approve the currently requested permissions of a non-catalog module"
       }
     },
     "/api/v1/network-nodes": {
@@ -5171,6 +5430,18 @@
               "default": 50,
               "format": "int64",
               "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Return deploys with IDs below this ID",
+            "explode": false,
+            "in": "query",
+            "name": "before_id",
+            "schema": {
+              "description": "Return deploys with IDs below this ID",
+              "format": "int64",
               "minimum": 1,
               "type": "integer"
             }

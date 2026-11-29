@@ -35,8 +35,7 @@ func (s *Server) moduleAuth(perm string, next func(http.ResponseWriter, *http.Re
 			return
 		}
 		setAuditActor(r, m.Name, "module")
-		if perm != "" && !m.Allowed(perm) {
-			// Valid token, but the manifest never declared this permission.
+		if perm != "" && !m.Has(perm) {
 			http.Error(w, "permission "+perm+" not granted", http.StatusForbidden)
 			return
 		}

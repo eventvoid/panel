@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, call } from "./api/client";
+import type { InstallSettings } from "./api/generated";
 
 export function updateInProgress(state: string | undefined) {
   return state === "requested" || state === "updating" || state === "rolling_back";
@@ -34,11 +35,20 @@ export const backupCommand = [
   'printf "Backup saved to %s/modularnost.db\\n" "$backup_dir"',
 ].join("\n");
 
-// installCommand is the manual update: the installer takes the image tag, which
-// is the release tag without the "v".
-export function installCommand(tag: string): string {
-  const version = tag.replace(/^v/, "");
-  return `curl -fsSL https://raw.githubusercontent.com/modularnost/panel/main/scripts/install.sh | PANEL_VERSION=${version} sh`;
+function shellQuote(value: string): string {
+  if (value && !/[^a-zA-Z0-9_./-]/.test(value)) return value;
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+export function installCommand(tag: string, { mode, stack, port, config }: InstallSettings): string {
+  const env = [`PANEL_VERSION=${shellQuote(tag.replace(/^v/, ""))}`];
+  if (mode === "standalone" || mode === "existing-swarm") {
+    if (mode === "existing-swarm") env.push("PANEL_INSTALL_MODE=existing-swarm");
+    if (stack && stack !== "panel") env.push(`PANEL_STACK=${shellQuote(stack)}`);
+    if (mode === "existing-swarm" && port && port !== "8080") env.push(`PANEL_PORT=${shellQuote(port)}`);
+    if (config) env.push(`PANEL_CONFIG=${shellQuote(config)}`);
+  }
+  return `curl -fsSL https://raw.githubusercontent.com/modularnost/panel/main/scripts/install.sh | ${env.join(" ")} sh`;
 }
 
 // usePanelVersion is the running version, which /healthz states without a

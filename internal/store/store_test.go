@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -167,6 +168,53 @@ func TestDeploymentIndexUpgradesStackEnvironmentDatabase(t *testing.T) {
 	}
 }
 
+func TestDeployHistoryPaging(t *testing.T) {
+	db, err := Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`INSERT INTO deploy_events (id, service_name, stack_name, trigger_source, status, started_at)
+		VALUES (1, 'app_web', 'app', 'api', 'success', '2026-01-01 10:00:00'),
+		       (2, '', 'app', 'api', 'success', '2026-01-01 10:01:00'),
+		       (3, 'worker', '', 'api', 'success', '2026-01-01 10:02:00'),
+		       (4, 'app_web', 'app', 'api', 'pending', '2026-01-01 09:59:00')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		beforeID int64
+		all      []int64
+		service  []int64
+	}{
+		{"no cursor", 0, []int64{4, 3}, []int64{4, 2}},
+		{"cursor in the middle", 3, []int64{2, 1}, []int64{2, 1}},
+		{"cursor at a service deploy", 2, []int64{1}, []int64{1}},
+		{"cursor past the end", 1, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := func(name string, rows []DeployEvent, err error, want []int64) {
+				t.Helper()
+				if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				ids := make([]int64, 0, len(rows))
+				for _, row := range rows {
+					ids = append(ids, row.ID)
+				}
+				if !slices.Equal(ids, want) {
+					t.Errorf("%s deploy IDs = %v, want %v", name, ids, want)
+				}
+			}
+			all, err := db.RecentDeploys(2, tc.beforeID)
+			check("all", all, err, tc.all)
+			service, err := db.DeploysFor("app_web", "app", 2, tc.beforeID)
+			check("service", service, err, tc.service)
+		})
+	}
+}
+
 func TestLastDeployments(t *testing.T) {
 	db, err := Open(t.TempDir() + "/test.db")
 	if err != nil {
@@ -273,7 +321,7 @@ func TestWebhookAndDeployRoundtrip(t *testing.T) {
 
 	finish, _ := db.StartDeploy(DeployEvent{ServiceName: "app_web", Source: "webhook", Status: "pending"})
 	finish("sha256:old", "sha256:new", nil)
-	events, err := db.RecentDeploys(10)
+	events, err := db.RecentDeploys(10, 0)
 	if err != nil || len(events) != 1 || events[0].Status != "success" || events[0].NewDigest != "sha256:new" {
 		t.Fatalf("deploys: %v %+v", err, events)
 	}
@@ -302,7 +350,7 @@ func TestStartDeployFailedInsertLeavesHistoryUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := db.RecentDeploys(10)
+	before, err := db.RecentDeploys(10, 0)
 	if err != nil || len(before) != 1 {
 		t.Fatalf("initial history: %v %+v", err, before)
 	}
@@ -312,7 +360,7 @@ func TestStartDeployFailedInsertLeavesHistoryUnchanged(t *testing.T) {
 		t.Errorf("failed insert returned event ID %d", id)
 	}
 	finish("", "sha256:new", nil)
-	after, err := db.RecentDeploys(10)
+	after, err := db.RecentDeploys(10, 0)
 	if err != nil || len(after) != 1 || after[0] != before[0] {
 		t.Fatalf("history changed from %+v to %+v, error %v", before, after, err)
 	}
