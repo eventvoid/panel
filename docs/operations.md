@@ -1,0 +1,134 @@
+# Operations
+
+## Webhooks
+
+In **Webhooks**, an administrator can create a hook for a service or stack. A service hook redeploys that service, and a stack hook redeploys the stack. You can also create a hook from the service’s **Webhooks** tab.
+
+Copy the URL when you create a webhook and send a `POST` to trigger it. The panel stores a hash and returns the secret path only at creation. Existing webhook URLs keep working after upgrade. Older database backups and proxy access logs can contain usable URLs, so protect those files and replace any webhook whose URL was exposed. The hook endpoint allows 60 requests per minute per client IP and returns `429` with `Retry-After` above that limit.
+
+After pushing an image from CI, call the webhook URL.
+
+```yaml
+- run: curl -fsS -X POST https://panel.example.com/hook/${{ secrets.PANEL_HOOK }}
+```
+
+Store the secret path segment in the CI secret `PANEL_HOOK`. The request body is ignored — the secret in the URL is the authentication.
+
+## Networks
+
+Open **Networks** to view Swarm overlay networks and the local networks on each node. Admins can create networks and remove unused user-defined networks. For local networks, choose a node and a driver. A node whose agent is unavailable is marked in the inventory. The network details show IPv4, IPv6, and MAC addresses alongside the container names.
+
+Open **Networks** on a service to review its connections and aliases. Admins can stage connections and disconnections and apply them together. For a stack managed by the panel, review the updated Compose file before redeploying. For an external stack, change the source Compose file and redeploy it from the system that owns it.
+
+## Nodes
+
+Open **Nodes** as an administrator to see each node’s role, status, availability, capacity, address and firewall status. Use **Add a server** to allow the new server’s address through the panel firewall, select a worker or manager role, and run the displayed join command on that server. See [installation ports](../README.md#ports).
+
+- **active** allows Swarm to schedule new tasks on the node.
+- **pause** keeps existing tasks running and stops new tasks from being scheduled there.
+- **drain** removes the node’s Swarm tasks and lets Swarm reschedule eligible replicas on other nodes. Tasks with node or storage constraints may have nowhere to run.
+
+The panel blocks pausing or draining an active manager when there is no other ready, active manager.
+
+### Metrics across nodes
+
+Docker has no cluster-wide stats API. A manager’s socket sees only its own containers, so the panel image also runs as a `global` agent service. The panel finds replicas through `tasks.<agent service>` and combines their reports. The stats endpoint stays on the overlay network and requires a token derived from the shared secret.
+
+[stack.yml](../stack.yml) includes the agent. Set the same fixed `PANEL_MODULE_SECRET` on the panel and agents, and set `PANEL_AGENT_SERVICE` on the panel to the agent service name. On a single node, you can leave `PANEL_AGENT_SERVICE` unset and the panel reads the local socket. See the [resource sizing guide](resource-tuning.md).
+
+## Private registry images
+
+In **Settings → Registries**, save a pull token for the registry hostname (for example `ghcr.io` or `registry.example.net:5000`). Select that registry when deploying a stack or installing a module, and use image references from the same host. A stack can select one registry and still use public images. Deploys and webhooks reuse the saved selection. Paste new credentials under the same host to rotate the token.
+
+The installer creates `/etc/modularnost/registry-key` on install or re-run. For a manual installation, generate a key with `openssl rand -hex 32`, mount the file into the panel and set `PANEL_REGISTRY_KEY_FILE`. Back up the key separately from SQLite. Both are needed to restore saved tokens. Use HTTPS for the panel and registry. Removing credentials in the panel does not revoke tokens already passed to Swarm. Revoke or rotate the token at the registry when removing access.
+
+## Users and API tokens
+
+Open **Users** as an administrator to add users, change their roles or passwords, and delete accounts.
+
+| Role | Permissions |
+| --- | --- |
+| Viewer | View services, logs and deploy history |
+| Operator | Viewer permissions plus updating services and redeploying stacks |
+| Admin | Operator permissions plus managing Traefik labels, webhooks, users and tokens |
+
+Module access depends on each contribution’s minimum role.
+
+In **Users → New token**, choose the owner, give the token a name, and optionally set a role cap and an expiry in **Days**. Leave **Days** blank for no expiry. A token can inherit the user’s role or use a weaker role. Copy the token when it is created and store it as a secret. Use **Revoke** under **API tokens** to disable it.
+
+```sh
+curl -fsS -H "Authorization: Bearer ${PANEL_API_TOKEN}" \
+  https://panel.example.com/api/v1/services
+```
+
+Sign-in attempts are slowed down per client address and per user name: after five wrong passwords the wait doubles, up to a minute, and the answer is `429` with `Retry-After`. Behind a proxy the panel sees the proxy's address for every client, so it reads the client from `X-Forwarded-For` only when the request comes from an address in `PANEL_TRUSTED_PROXIES`; the installer sets it to its own network. For HTTPS terminated by a proxy, configure the same setting so the panel uses `X-Forwarded-Proto: https` to set secure session cookies. Do not put a range there that clients can reach the panel from.
+
+Expired sessions and API tokens are cleaned up at startup and every six hours.
+
+## Deploys and history
+
+Open **Deploys** for recent deploys recorded by the panel, or open a service’s **Deploys** tab for its history. Each row shows the time, target, source, who triggered it, status and any recorded error. Service updates show the old and new image digests when available. Check the service’s replica status and logs to follow the Swarm rollout after a request succeeds.
+
+From the service overview, **Redeploy** refreshes the image from the registry and asks Swarm to replace tasks. In **Stacks**, you can deploy and edit saved Compose files, redeploy them, and see the latest deployment recorded by the panel alongside the latest Swarm service update.
+
+The service’s **Logs** tab streams logs over SSE. You can filter by replica or pause the stream. Lines from different replicas show their slot, such as `[1]` or `[2]`.
+
+### Stack environment variables
+
+In the stack editor, enter one `NAME=value` per line and reference it in the Compose file with `${NAME}`. For example, set `IMAGE_TAG=1.28` and use `image: nginx:${IMAGE_TAG}`. To pass a value to a container, reference it in that service's `environment` section.
+
+The panel treats everything after the first `=` as the literal value. Use `NAME=` for an empty value. Remove a line and deploy to remove that variable. After a successful deploy, the panel saves the variables for editing and redeploying the stack. Stack variables are stored in plaintext in SQLite and are visible to panel admins. Use Docker Swarm secrets for sensitive values.
+
+## Backup and restore
+
+SQLite holds panel-owned data such as Compose files, deploy history, users, webhooks, firewall settings and encrypted registry credentials. Back up the registry encryption key separately if you use saved credentials. Swarm resources and data in application volumes need their own backups.
+
+Run the backup on the node that holds the database volume. Keep the backup directory outside that volume. This is the command shown under **Settings → Updates → Manual update**. It uses the default volume `panel_panel-data` and database file `modularnost.db`. Adjust those names for your deployment.
+
+```sh
+docker volume inspect panel_panel-data >/dev/null &&
+backup_dir=$(mktemp -d "$PWD/panel-backup.XXXXXXXX") &&
+docker run --rm \
+  --mount type=volume,source=panel_panel-data,target=/data,readonly \
+  --mount "type=bind,source=$backup_dir,target=/backup" \
+  alpine:3.22 sh -ec 'apk add --no-cache sqlite >/dev/null
+    sqlite3 -batch -bail -readonly /data/modularnost.db ".backup /backup/modularnost.db"' &&
+printf "Backup saved to %s/modularnost.db\n" "$backup_dir"
+```
+
+Restore the database while the panel service is stopped.
+
+1. Choose a panel version compatible with the backup’s schema. To undo an update that ran a migration, use the previous image and the pre-update backup.
+2. On a Swarm manager, scale the panel service to zero with `docker service scale panel_panel=0`, substituting your service name. Wait for the panel task to stop before touching the database.
+3. On the node holding the volume, mount the volume in a temporary container or use its host mount point. Move the current database and any matching `-wal` and `-shm` files aside together to a directory outside the volume. Copy the backup into the configured database path and preserve the ownership and permissions the panel uses. Make the matching registry key available if the backup contains saved credentials.
+4. Set the compatible image in the stack’s Compose settings and redeploy with one panel replica pinned to the node holding the volume. Verify that you can sign in and see the restored panel data.
+
+## Panel update and roll back
+
+Open **Settings → Updates** as an administrator. On a release build with update checks enabled, select **Check now** to refresh the available versions. Expand a version under **Release notes** to read its formatted changelog. Select the **Update to** button for the available version. The panel verifies the image, backs up the database and restarts on the new release. When the panel and agents use the same image repository, both use the same verified digest.
+
+**Last update** shows the latest self-update and its Swarm rollout status. Expand **Database backup** to see the path of the pre-update database copy. When **Roll back** is available, select it to return the panel and agents to the images from before the latest update. Restore the database separately if a migration ran. If Swarm rolls the service back, check whether the database needs restoring before retrying.
+
+After a successful self-update, the panel keeps the current rollback copy and the two most recent older copies from confirmed updates. It prunes older copies it created in the `<database>.update-backups` directory. Backups made by earlier panel versions next to the database can be reviewed and removed manually.
+
+### Manual update
+
+Expand **Manual update** for a SQLite backup command and the installer command. Back up the database before changing images. For an installer-managed stack, rerun the installer with the current settings.
+
+To update a stack managed outside the panel, change the image tag for the panel and agents in that stack’s Compose and redeploy it. **Settings → Updates** changes the running services and can rewrite the installer-managed Compose when `PANEL_STACK_FILE` is mounted. It cannot rewrite the Compose stored in Portainer.
+
+When upgrading across a change to the internal token format, redeploy the whole panel stack on the same version, including the agents and firewall. For installer-managed stacks, re-run the installer with the current settings. Mixed versions cannot authenticate to each other during the rollout.
+
+## Troubleshooting
+
+### Module missing from the menu
+
+Allow up to 15 seconds for discovery, then open **Modules → Installed**. If the module is listed with an error, check the error and use **View service logs**. If the module is absent, check its [service labels](modules.md#service-labels). Make sure a replica is running, the service shares the panel’s overlay, and the panel can reach its `GET /manifest` endpoint on the configured port. A module appears in the menu only if it has a navigation contribution available to your role.
+
+### Firewall status unknown
+
+In **Nodes**, **unknown** means the panel has received no firewall report for the node in the last three minutes. That can be expected when the panel firewall is disabled or was never installed. If it should be running, check the firewall service’s task and logs for that node, and check that its configured `PANEL_CORE_URL` is reachable from the node. A stopped firewall service can leave its last rules in the kernel.
+
+### Deploy failed
+
+Read the error in **Deploys** or the service’s **Deploys** tab. For a Docker or registry error, also check the panel logs. If Swarm accepted the deploy but replicas fail to start, inspect the service’s task status and **Logs**. For image pull failures, check the image reference, the selected [registry credential](#private-registry-images), and registry connectivity from the node running the task.
