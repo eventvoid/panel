@@ -4,14 +4,20 @@ Why this project is shaped the way it is: the decisions, their reasons, and the
 things it deliberately will not do. Read this before proposing a feature — it
 answers most "why not just…" questions, and says which answers are settled.
 
-## Project scope
+## Scope and non-goals
 
-The core provides the tools needed to deploy and operate stacks and services
-in Docker Swarm. Install modules when you need a separate workflow, such as
-building images or storing metrics history. The core runs without modules.
+The core deploys ready-made images and operates stacks and services in Docker Swarm. The core runs without modules. Optional modules provide separate workflows such as building images or storing metrics history. Modules use the panel's HTTP contract and permissions.
 
-The panel supports a new server with its own Traefik and an existing Swarm
-with its own reverse proxy. See the [installation guide](../README.md#installation).
+The panel supports a new server with its own Traefik and an existing Swarm with its own reverse proxy. See the [installation guide](../README.md#installation).
+
+**Non-goals**
+
+- Plain Docker or standalone Docker Compose as a second deployment backend (ADR 1).
+- Go plugins or direct Docker socket access for modules (ADR 3).
+- Managing application routing through the Traefik API or by writing Traefik configuration directly (ADR 4).
+- Image build workflows in the core. Builder's catalog provisioning is an open decision ([ADR 10](#10-builder-infrastructure-in-the-core)).
+- Built-in monitoring history, historical charts, thresholds or alerts. The core shows current resource usage (ADR 5).
+- Module-supplied HTML, CSS or JavaScript running in the browser (ADRs 7 and 8).
 
 ## Technology stack
 
@@ -44,6 +50,8 @@ answer: the list of services, replicas, health, the current image/tag, labels
 not in the database. Reason: avoid the UI drifting from the real cluster state.
 A panel that reports a service as healthy after it has crashed is worse than no
 panel — it is trusted and wrong.
+
+2026-11-29. Label partial data explicitly. Error rows carry `partial: true` when nodes fail to report, and the UI warns that the numbers cover only part of the cluster. The Nodes page marks nodes whose IPv6 rules failed to apply.
 
 ### 3. Modules are separate Docker services, not Go plugins
 
@@ -259,13 +267,29 @@ The panel holds the cluster, so the host it starts on is not left that way.
 
 **Not chosen.** `ufw`. Listening on loopback: a worker has to reach 2377.
 Putting the rules in the panel or the agent: they would need the host's network.
-## Scope boundaries
 
-- Docker Swarm is the deployment backend.
-- The core deploys ready-made images. Image builds and metrics history are
-  optional module features.
-- Modules run through the panel's HTTP contract and permissions. They have
-  no direct access to the Docker socket.
+### 10. Builder infrastructure in the core
+
+Status: proposed, needs the maintainer's decision.
+
+The core provisions BuildKit, the registry and the pull proxy for the approved Builder catalog stack. BuildKit runs with `SYS_ADMIN`, `NET_ADMIN` and `SYS_PTRACE`, with seccomp unconfined and AppArmor disabled. The core pins the BuildKit image by digest and checks hard-coded SHA-256 hashes for the bundle's `buildkit-worker.json`, `scripts/buildkitd.toml` and `scripts/buildkitd-network.sh`. This Builder-specific provisioning crosses the boundary set by the scope, which assigns image builds to modules, and ADR 3, which defines modules as separate services behind an HTTP contract.
+
+Files involved include [BuildKit provisioning](../internal/docker/buildkit.go), [registry and pull proxy provisioning](../internal/docker/managed_registry.go), [catalog bundle loading](../internal/docker/module_bundle.go), [catalog routing](../internal/web/api_module_catalog.go), [Builder installation](../internal/web/api_managed_builder.go), [registry setup and verification](../internal/web/api_managed_registry.go), and the [catalog](../web/src/pages/ModuleCatalog.tsx) and [Builder setup](../web/src/pages/BuilderSetup.tsx) screens.
+
+- Accept Builder provisioning as a deliberate exception. Limit it to administrator setup of the approved Builder stack, its reviewed BuildKit recipe and digest-pinned worker, and its registry and pull proxy on separate build and private pull overlays. The module itself keeps the HTTP contract and has no Docker socket access.
+- Generalise provisioning into a catalog contract for approved service recipes. Define how the catalog records approval, image and file digests, and requested privileges so the core can validate and provision a recipe without module-specific code.
+
+Decide which option to adopt.
+
+### 11. Package layering
+
+Status: proposed.
+
+`internal/docker` contains Docker API operations and catalog logic. [catalog_configs.go](../internal/docker/catalog_configs.go), [catalog_secrets.go](../internal/docker/catalog_secrets.go) and [catalog_volumes.go](../internal/docker/catalog_volumes.go) handle catalog resources. [module_stack.go](../internal/docker/module_stack.go) renders and protects stack definitions, [module_bundle.go](../internal/docker/module_bundle.go) reads bundles, and [buildkit.go](../internal/docker/buildkit.go) and [managed_registry.go](../internal/docker/managed_registry.go) provision Builder infrastructure.
+
+`internal/web` has 37 non-test Go files. It contains HTTP handlers as well as orchestration. [catalog_stack.go](../internal/web/catalog_stack.go) prepares and installs catalog stacks and waits for readiness. [api_managed_builder.go](../internal/web/api_managed_builder.go) registers the HTTP endpoint and coordinates BuildKit provisioning, a registry pull check and Builder deployment.
+
+One option is a service layer package between the HTTP transport and the Docker adapter to hold the deployment workflows.
 
 ## Database (SQLite)
 
@@ -277,6 +301,12 @@ define the schema.
 Run one panel replica. If the database volume is local to a node, pin the
 panel there. Back up the volume before upgrading and the registry encryption
 key separately if you use saved credentials.
+
+### Upgrades and rollback
+
+Migrations only go forward. Rolling back the panel image leaves the database at its migrated schema. Restore the pre-update copy separately to roll back the database. The panel takes that copy before a self-update and shows its path on the Updates page.
+
+The store skips migrations when it opens a database whose schema version is newer than the binary's. A panel started on a newer schema keeps running, logs a warning at startup and shows a warning on the Updates page.
 
 ## Development and releases
 

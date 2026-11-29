@@ -1,7 +1,6 @@
 # Contributing
 
-Read [docs/architecture.md](docs/architecture.md) before proposing a feature: it
-lists what the project deliberately does not do.
+Read the [scope and non-goals](docs/architecture.md#scope-and-non-goals) before proposing a feature.
 
 ## Workflow
 
@@ -78,7 +77,7 @@ volumes on exit. Stop an existing dev lab first. Allow a free loopback port
 - Branching logic has a test.
 - A user-visible change is in the README or `docs/`; a new environment variable
   is in the README table.
-- The change is checked against the non-goals in `docs/architecture.md`.
+- The change is checked against the [scope and non-goals](docs/architecture.md#scope-and-non-goals).
 
 ## Changing the architecture
 
