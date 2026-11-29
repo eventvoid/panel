@@ -446,6 +446,10 @@ Project scope and design decisions live in
 [docs/architecture.md](docs/architecture.md); how to contribute is in
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
+The [GitHub Releases page](https://github.com/modularnost/panel/releases) is the changelog.
+
+See [SECURITY.md](SECURITY.md) to report a vulnerability privately.
+
 ## License
 
 [Apache License 2.0](LICENSE). Dependencies and their licenses are listed in
