@@ -3,10 +3,13 @@ package modules
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +18,112 @@ import (
 	"modularnost/internal/docker"
 	"modularnost/internal/firewall"
 )
+
+type discoveryWaitContext struct {
+	context.Context
+	onWait func()
+}
+
+func (c discoveryWaitContext) Done() <-chan struct{} {
+	c.onWait()
+	return c.Context.Done()
+}
+
+func TestDiscoverySurvivesStartingCallerCancellation(t *testing.T) {
+	started, release, waiting := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var manifests atomic.Int32
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+			w.Header().Set("API-Version", "1.40")
+		case "/v1.40/services":
+			_, port, err := net.SplitHostPort(r.Host)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `[{"ID":"module-id","Spec":{"Name":%q,"Labels":{"panel.module":"true","panel.module.name":"hello","panel.module.port":%q},"TaskTemplate":{"ContainerSpec":{"Image":"hello:0.1.0"}}}}]`, strings.TrimSuffix(r.Host, ":"+port), port)
+		case "/v1.40/tasks":
+			_, _ = io.WriteString(w, `[]`)
+		case "/manifest":
+			if manifests.Add(1) == 1 {
+				close(started)
+			}
+			select {
+			case <-release:
+				_, _ = io.WriteString(w, `{"contract":3,"name":"hello","version":"0.1.0"}`)
+			case <-r.Context().Done():
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer daemon.Close()
+	releaseManifest := sync.OnceFunc(func() { close(release) })
+	defer releaseManifest()
+	t.Setenv("DOCKER_HOST", daemon.URL)
+	t.Setenv("DOCKER_API_VERSION", "")
+	t.Setenv("DOCKER_TLS_VERIFY", "")
+	t.Setenv("DOCKER_CERT_PATH", "")
+	dk, err := docker.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dk.Close()
+	r := NewRegistry(dk, "test-secret", nil)
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	first, cancel := context.WithCancel(ctx)
+	defer cancel()
+	firstErr := make(chan error, 1)
+	go func() {
+		_, err := r.list(first, true)
+		firstErr <- err
+	}()
+	select {
+	case <-started:
+	case err := <-firstErr:
+		t.Fatalf("discovery returned before fetching the manifest: %v", err)
+	case <-ctx.Done():
+		t.Fatal("manifest fetch did not start")
+	}
+	second := discoveryWaitContext{Context: ctx, onWait: sync.OnceFunc(func() { close(waiting) })}
+	type result struct {
+		mods []Module
+		err  error
+	}
+	secondResult := make(chan result, 1)
+	go func() {
+		mods, err := r.list(second, true)
+		secondResult <- result{mods, err}
+	}()
+	select {
+	case <-waiting:
+	case <-ctx.Done():
+		t.Fatal("second caller did not wait for discovery")
+	}
+	cancel()
+	select {
+	case err := <-firstErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("starting caller got %v, want context.Canceled", err)
+		}
+	case <-ctx.Done():
+		t.Error("starting caller waited for discovery after cancellation")
+	}
+	releaseManifest()
+	select {
+	case got := <-secondResult:
+		if got.err != nil || len(got.mods) != 1 || got.mods[0].Name != "hello" || got.mods[0].State != StateReady {
+			t.Errorf("second caller got modules %v, error %v", got.mods, got.err)
+		}
+	case <-ctx.Done():
+		t.Error("second caller did not receive the discovery result")
+	}
+	if got := manifests.Load(); got != 1 {
+		t.Errorf("fetched %d manifests, want 1", got)
+	}
+}
 
 type moduleTransport func(*http.Request) (*http.Response, error)
 

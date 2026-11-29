@@ -264,43 +264,47 @@ func (r *Registry) list(ctx context.Context, requireFresh bool) ([]Module, error
 			r.mu.Unlock()
 			return cached, nil
 		}
-		if flight != nil {
-			r.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-flight.done:
-			}
-			r.mu.Lock()
-			current := flight.generation == r.generation
-			r.mu.Unlock()
-			if current && flight.err != nil {
-				return nil, flight.err
-			}
-			continue
+		if flight == nil {
+			flight = &discoveryRefresh{done: make(chan struct{}), generation: r.generation}
+			r.refreshing = flight
+			pinned := r.pinned
+			go r.refreshDiscovery(ctx, flight, pinned)
 		}
-		flight = &discoveryRefresh{done: make(chan struct{}), generation: r.generation}
-		r.refreshing = flight
-		pinned := r.pinned
 		r.mu.Unlock()
 
-		mods, err := r.discover(ctx, pinned)
-		if err == nil {
-			err = ctx.Err()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-flight.done:
 		}
 		r.mu.Lock()
 		current := flight.generation == r.generation
-		if current && err == nil {
-			r.cached, r.at = mods, time.Now()
-		}
-		flight.err = err
-		r.refreshing = nil
-		close(flight.done)
 		r.mu.Unlock()
-		if current {
-			return mods, err
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if current && flight.err != nil {
+			return nil, flight.err
 		}
 	}
+}
+
+func (r *Registry) refreshDiscovery(ctx context.Context, flight *discoveryRefresh, pinned []Module) {
+	// Allow multiple batches of manifest requests within one refresh interval.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ttl)
+	defer cancel()
+	mods, err := r.discover(ctx, pinned)
+	if err == nil {
+		err = ctx.Err()
+	}
+	r.mu.Lock()
+	if flight.generation == r.generation && err == nil {
+		r.cached, r.at = mods, time.Now()
+	}
+	flight.err = err
+	r.refreshing = nil
+	close(flight.done)
+	r.mu.Unlock()
 }
 
 func (r *Registry) discover(ctx context.Context, pinned []Module) ([]Module, error) {
