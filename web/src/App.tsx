@@ -28,7 +28,7 @@ const Networks = lazy(() => import("./pages/Networks").then((page) => ({ default
 const NetworkDetail = lazy(() => import("./pages/Networks").then((page) => ({ default: page.NetworkDetail })));
 const NetworkNew = lazy(() => import("./pages/Networks").then((page) => ({ default: page.NetworkNew })));
 const Volumes = lazy(() => import("./pages/Volumes").then((page) => ({ default: page.Volumes })));
-const VolumeDetail = lazy(() => import("./pages/Volumes").then((page) => ({ default: page.VolumeDetail })));
+const VolumeDetail = lazy(() => import("./pages/VolumeDetail").then((page) => ({ default: page.VolumeDetail })));
 const Secrets = lazy(() => import("./pages/Secrets").then((page) => ({ default: page.Secrets })));
 const Configs = lazy(() => import("./pages/Configs").then((page) => ({ default: page.Configs })));
 const ServiceNetworks = lazy(() => import("./pages/service/Networks").then((page) => ({ default: page.ServiceNetworks })));
