@@ -22,7 +22,8 @@ type apiTaskStats struct {
 	NetTX      uint64  `json:"net_tx" doc:"Cumulative transmitted bytes"`
 	BlockRead  uint64  `json:"block_read" doc:"Cumulative bytes read from block devices"`
 	BlockWrite uint64  `json:"block_write" doc:"Cumulative bytes written to block devices"`
-	Error      string  `json:"error,omitempty" doc:"Set on a row for a node that could not be reached"`
+	Error      string  `json:"error,omitempty" doc:"A failure to read replica or node metrics, or to discover agents"`
+	Partial    bool    `json:"partial,omitempty" doc:"Set on an error row when one or more nodes did not report"`
 }
 
 func toAPITaskStats(in []docker.TaskStats) []apiTaskStats {
@@ -31,7 +32,7 @@ func toAPITaskStats(in []docker.TaskStats) []apiTaskStats {
 		out = append(out, apiTaskStats{
 			Node: s.Node, Service: s.Service, Stack: s.Stack, Slot: s.Slot, CPU: s.CPU,
 			Mem: s.Mem, MemLimit: s.MemLimit, NetRX: s.NetRX, NetTX: s.NetTX,
-			BlockRead: s.BlockRead, BlockWrite: s.BlockWrite, Error: s.Err,
+			BlockRead: s.BlockRead, BlockWrite: s.BlockWrite, Error: s.Err, Partial: s.Partial,
 		})
 	}
 	return out

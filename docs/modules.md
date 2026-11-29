@@ -304,10 +304,7 @@ when the image uses the approved host.
 container started. Calculate a rate from two samples; a restarted container
 resets its counters.
 
-`node` is the node the replica runs on. A node whose agent cannot be reached
-comes back as a single row with `err` set instead of numbers — render it, do not
-drop it, or a broken node looks like an idle one. On a single-node install
-without agents every row carries that node's own name.
+`node` is the node the replica runs on. A node whose agent cannot be reached comes back as a single row with `err` set instead of numbers — render it, do not drop it, or a broken node looks like an idle one. On a single-node install without agents every row carries that node's own name. The optional `partial` field is `true` on error rows for failed agent discovery or unresponsive nodes.
 
 Responses are JSON. Errors:
 

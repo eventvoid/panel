@@ -67,7 +67,8 @@ type Collector struct {
 	service    string // swarm service name of the agent, e.g. "panel_agent"
 	port       string
 	secret     string
-	local      *docker.Client
+	local      localStatsReader
+	lookupHost func(context.Context, string) ([]string, error)
 	http       *http.Client
 	samplesMu  sync.Mutex
 	samples    map[string]*statsSample
@@ -75,10 +76,16 @@ type Collector struct {
 	sampleNow  func() time.Time
 }
 
+type localStatsReader interface {
+	Stats(context.Context, string) ([]docker.TaskStats, error)
+	NodeName(context.Context) (string, error)
+}
+
 func NewCollector(service, port, secret string, local *docker.Client) *Collector {
 	return &Collector{
 		service: service, port: port, secret: secret, local: local,
-		http: &http.Client{Timeout: 10 * time.Second},
+		lookupHost: net.DefaultResolver.LookupHost,
+		http:       &http.Client{Timeout: 10 * time.Second},
 	}
 }
 
@@ -88,9 +95,8 @@ func (c *Collector) Stats(ctx context.Context, service string) ([]docker.TaskSta
 }
 
 func (c *Collector) collect(ctx context.Context, service string) ([]docker.TaskStats, error) {
-	addrs := c.agents(ctx)
+	addrs, discoveryErr := c.agents(ctx)
 	if len(addrs) == 0 {
-		// No agents: this is the only node we can see anyway.
 		stats, err := c.local.Stats(ctx, service)
 		if err != nil {
 			return nil, err
@@ -98,6 +104,11 @@ func (c *Collector) collect(ctx context.Context, service string) ([]docker.TaskS
 		node, _ := c.local.NodeName(ctx)
 		for i := range stats {
 			stats[i].Node = node
+		}
+		if discoveryErr != nil {
+			stats = append(stats, docker.TaskStats{
+				Node: "tasks." + c.service, Err: discoveryErr.Error(), Partial: true,
+			})
 		}
 		return stats, nil
 	}
@@ -117,7 +128,7 @@ func (c *Collector) collect(ctx context.Context, service string) ([]docker.TaskS
 			if err != nil {
 				// An unreachable node becomes a row, not a failed page.
 				log.Printf("agent: collect stats from %s: %v", addr, err)
-				out = append(out, docker.TaskStats{Node: addr, Err: "could not load metrics"})
+				out = append(out, docker.TaskStats{Node: addr, Err: "could not load metrics", Partial: true})
 				return
 			}
 			out = append(out, stats...)
@@ -130,19 +141,19 @@ func (c *Collector) collect(ctx context.Context, service string) ([]docker.TaskS
 
 // agents resolves the agent service to one address per running task. Swarm
 // publishes those under tasks.<service>, unlike the load-balanced service name.
-func (c *Collector) agents(ctx context.Context) []string {
+func (c *Collector) agents(ctx context.Context) ([]string, error) {
 	if c.service == "" {
-		return nil
+		return nil, nil
 	}
-	ips, err := net.DefaultResolver.LookupHost(ctx, "tasks."+c.service)
+	ips, err := c.lookupHost(ctx, "tasks."+c.service)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("agent discovery failed: %w", err)
 	}
 	addrs := make([]string, 0, len(ips))
 	for _, ip := range ips {
 		addrs = append(addrs, net.JoinHostPort(ip, c.port))
 	}
-	return addrs
+	return addrs, nil
 }
 
 func (c *Collector) fetch(ctx context.Context, addr, service string) ([]docker.TaskStats, error) {
