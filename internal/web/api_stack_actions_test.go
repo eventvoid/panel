@@ -98,7 +98,7 @@ exit 1
 	if rec.Code != http.StatusOK {
 		t.Errorf("redeploy returned %d: %s", rec.Code, rec.Body)
 	}
-	events, err := db.RecentDeploys(1)
+	events, err := db.RecentDeploys(1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
