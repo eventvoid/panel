@@ -106,7 +106,9 @@ func (s *Server) installManagedBuilder(ctx context.Context, in *managedBuilderIn
 	if err != nil {
 		return "", backendProblem(http.StatusBadGateway, "module_bundle_unavailable", err)
 	}
-	worker, err := s.Docker.ProvisionBuildKit(ctx, bundle, plan.BuildNetwork, workerNode, workerVolume)
+	deployCtx, cancel := deployContext(ctx)
+	defer cancel()
+	worker, err := s.Docker.ProvisionBuildKit(deployCtx, bundle, plan.BuildNetwork, workerNode, workerVolume)
 	if err != nil {
 		if errdefs.IsInvalidArgument(err) {
 			return "", problem(http.StatusUnprocessableEntity, "invalid_input", err.Error())
@@ -144,17 +146,17 @@ func (s *Server) installManagedBuilder(ctx context.Context, in *managedBuilderIn
 		}
 		s.Modules.Forget()
 	}()
-	probe, err := s.Docker.SeedBuilderProbe(ctx, plan.Endpoint)
+	probe, err := s.Docker.SeedBuilderProbe(deployCtx, plan.Endpoint)
 	if err != nil {
 		return "", backendProblem(http.StatusBadGateway, "registry_probe_failed", err)
 	}
-	if _, err := s.verifyManagedRegistry(ctx, &managedRegistryVerify{ID: in.ID, Body: ManagedRegistryVerifyBody{
+	if _, err := s.verifyManagedRegistry(deployCtx, &managedRegistryVerify{ID: in.ID, Body: ManagedRegistryVerifyBody{
 		ManagedRegistryPlan: in.Body.ManagedRegistryPlan, Worker: in.Body.Worker, ProbeImage: probe,
 		Username: in.Body.Username, Token: in.Body.Token,
 	}}); err != nil {
 		return "", err
 	}
-	serviceID, err = s.Docker.CreateService(ctx, docker.NewService{
+	serviceID, err = s.Docker.CreateService(deployCtx, docker.NewService{
 		Name: name, Image: entry.Install.Image, NodeID: dataNode, Networks: []string{self.Network, plan.BuildNetwork}, Secrets: refs,
 		Env:    []string{"PANEL_CORE_URL=http://" + net.JoinHostPort(self.Service, corePort(s.Addr)), "REGISTRY_PULL=" + plan.Endpoint},
 		Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: data, Target: "/data"}},
@@ -167,10 +169,10 @@ func (s *Server) installManagedBuilder(ctx context.Context, in *managedBuilderIn
 	if err != nil {
 		return "", backendProblem(http.StatusBadGateway, "builder_install_failed", err)
 	}
-	if err := s.waitForCatalogStack(ctx, entry.ID, stack, 1); err != nil {
+	if err := s.waitForCatalogStack(deployCtx, entry.ID, stack, 1); err != nil {
 		return "", err
 	}
-	if err := s.Docker.VerifyBuilderConnection(ctx, name); err != nil {
+	if err := s.Docker.VerifyBuilderConnection(deployCtx, name); err != nil {
 		return "", backendProblem(http.StatusBadGateway, "buildkit_unavailable", err)
 	}
 	return name, nil

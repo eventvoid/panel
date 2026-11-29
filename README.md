@@ -250,12 +250,7 @@ the installer disables its health check.
 
 ### Webhooks
 
-Copy the URL when you create a webhook and send a `POST` to trigger it.
-The panel stores a hash and returns the secret path only at creation.
-Existing webhook URLs keep working after upgrade. Older database backups and
-proxy access logs can contain usable URLs, so protect those files and replace
-any webhook whose URL was exposed. The hook endpoint allows 60 requests per
-minute per client IP and returns `429` with `Retry-After` above that limit.
+Copy the URL when you create a webhook and send a `POST` to trigger it. The panel stores a hash and returns the secret path only at creation. Once a webhook starts a deploy, the panel gives the operation up to five minutes to finish and records the result even if the client disconnects. Existing webhook URLs keep working after upgrade. Older database backups and proxy access logs can contain usable URLs, so protect those files and replace any webhook whose URL was exposed. The hook endpoint allows 60 requests per minute per client IP and returns `429` with `Retry-After` above that limit.
 
 ### Networks
 
