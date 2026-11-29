@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -100,10 +99,10 @@ func awaitFixtureFile(t *testing.T, service, file, expected string) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
-		out, err := exec.CommandContext(ctx, "docker", "ps", "-q", "--filter", "label=com.docker.swarm.service.name="+service).Output()
+		out, err := dockerCommand(ctx, "ps", "-q", "--filter", "label=com.docker.swarm.service.name="+service).Output()
 		if err == nil {
 			for _, id := range strings.Fields(string(out)) {
-				data, err := exec.CommandContext(ctx, "docker", "exec", id, "cat", file).Output()
+				data, err := dockerCommand(ctx, "exec", id, "cat", file).Output()
 				if err == nil && string(data) == expected {
 					return
 				}

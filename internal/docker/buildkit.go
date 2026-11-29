@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -161,7 +160,7 @@ func (c *Client) buildKitTask(ctx context.Context) (string, error) {
 		return "", err
 	}
 	for _, task := range tasks.Items {
-		if exec.CommandContext(ctx, "docker", "exec", task.ID, "buildctl", "--addr", "unix:///run/buildkit/buildkitd.sock", "debug", "workers").Run() == nil {
+		if dockerCommand(ctx, "exec", task.ID, "buildctl", "--addr", "unix:///run/buildkit/buildkitd.sock", "debug", "workers").Run() == nil {
 			return task.ID, nil
 		}
 	}
@@ -216,7 +215,7 @@ cat "$dir/metadata.json"
 	if err != nil {
 		return "", err
 	}
-	out, err := exec.CommandContext(ctx, "docker", "exec", task, "sh", "-ec", build).Output()
+	out, err := dockerCommand(ctx, "exec", task, "sh", "-ec", build).Output()
 	if err != nil {
 		return "", fmt.Errorf("publish the BuildKit registry probe: %w", err)
 	}
@@ -246,7 +245,7 @@ func (c *Client) VerifyBuilderConnection(ctx context.Context, service string) er
 			return err
 		}
 		for _, task := range tasks.Items {
-			if err := exec.CommandContext(ctx, "docker", "exec", task.ID, "buildctl", "--addr", "tcp://buildkitd:1234",
+			if err := dockerCommand(ctx, "exec", task.ID, "buildctl", "--addr", "tcp://buildkitd:1234",
 				"--tlscacert", "/run/secrets/buildkit-ca.pem", "--tlscert", "/run/secrets/buildkit-client.pem",
 				"--tlskey", "/run/secrets/buildkit-client-key.pem", "debug", "workers").Run(); err == nil {
 				return nil
