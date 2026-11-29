@@ -8,6 +8,7 @@ import (
 )
 
 func TestModuleApprovalsMigration(t *testing.T) {
+	const approvalVersion = 16
 	path := t.TempDir() + "/panel.db"
 	old, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -19,7 +20,7 @@ func TestModuleApprovalsMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, file := range files {
-		if i == 14 {
+		if i == approvalVersion-1 {
 			break
 		}
 		if err := applyMigration(old, file.Name(), i+1); err != nil {
@@ -39,8 +40,8 @@ func TestModuleApprovalsMigration(t *testing.T) {
 	}
 	defer db.Close()
 	var version int
-	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version < 15 {
-		t.Fatalf("schema version = %d, %v, want at least 15", version, err)
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version < approvalVersion {
+		t.Fatalf("schema version = %d, %v, want at least %d", version, err, approvalVersion)
 	}
 	if node, _, err := db.ModuleVolumeSelection(t.Context(), "builder"); err != nil || node != "worker" {
 		t.Fatalf("module storage after migration = %q, %v", node, err)

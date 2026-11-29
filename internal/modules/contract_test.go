@@ -56,7 +56,7 @@ func TestRoleForUsesTheLongestDeclaredPrefix(t *testing.T) {
 	}}}
 	for path, want := range map[string]string{
 		"/":                 "viewer",
-		"/report":           "viewer", // the module's own XHR needs no contribution of its own
+		"/report":           "viewer", // inherits the role declared at /
 		"/service":          "operator",
 		"/service/42":       "operator",
 		"/servicex":         "viewer", // not a segment boundary

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"modularnost/internal/docker"
+	"modularnost/internal/store"
 )
 
 // fill gives every settable field a non-zero value, so omitempty hides nothing.
@@ -70,6 +71,7 @@ func TestSchemasMatchResponseTypes(t *testing.T) {
 		"NetworkChangeResultBody": networkChangeResult{}.Body,
 
 		"User":                   apiUser{},
+		"AuditEvent":             store.AuditEvent{},
 		"Service":                apiService{},
 		"Stack":                  apiStack{},
 		"StackDetail":            apiStackDetail{},

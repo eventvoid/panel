@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"time"
@@ -59,10 +60,7 @@ func toAPIModules(in []modules.Module) []apiModule {
 		case modules.StateFailed:
 			mod.Error = "module tasks failed"
 		case modules.StateError:
-			mod.Error = "could not load the module manifest"
-			if m.CatalogError != "" {
-				mod.Error = m.CatalogError
-			}
+			mod.Error = cmp.Or(m.LabelError, m.CatalogError, "could not load the module manifest")
 		}
 		for _, c := range m.Manifest.Contributions {
 			match := c.Match
@@ -111,7 +109,7 @@ type webhookListOutput struct {
 type apiApproveModulePermissions struct{}
 
 func (s *Server) registerModules(api huma.API, viewer huma.Middlewares) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 	s.registerModulePermissions(api, admin)
 
 	huma.Register(api, huma.Operation{

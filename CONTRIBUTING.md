@@ -1,7 +1,6 @@
 # Contributing
 
-Read [docs/architecture.md](docs/architecture.md) before proposing a feature: it
-lists what the project deliberately does not do.
+Read the [scope and non-goals](docs/architecture.md#scope-and-non-goals) before proposing a feature.
 
 ## Workflow
 
@@ -78,7 +77,7 @@ volumes on exit. Stop an existing dev lab first. Allow a free loopback port
 - Branching logic has a test.
 - A user-visible change is in the README or `docs/`; a new environment variable
   is in the README table.
-- The change is checked against the non-goals in `docs/architecture.md`.
+- The change is checked against the [scope and non-goals](docs/architecture.md#scope-and-non-goals).
 
 ## Changing the architecture
 
@@ -105,6 +104,7 @@ Before a tag:
 4. Sign-in, the service list, one module and one webhook work.
 5. A migration or a breaking change is called out in the release, using
    [docs/release-template.md](docs/release-template.md).
+6. After the release is published, update the pinned image tag and digest in `stack.yml` in a follow-up PR (`docker buildx imagetools inspect ghcr.io/modularnost/panel:X.Y.Z` prints the digest).
 
 `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z` publishes `X.Y.Z`,
 `X.Y` and `latest` and creates the GitHub release, which is the changelog. A tag

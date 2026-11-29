@@ -69,6 +69,7 @@ func (s *Server) registerPages(api huma.API, viewer huma.Middlewares) {
 	huma.Register(api, huma.Operation{
 		OperationID: "get-module-page", Method: http.MethodGet, Path: "/api/v1/modules/{name}/page",
 		Summary: "The document of a module's ui page", Middlewares: viewer, Security: signedIn,
+		Description: "The module can require a higher role for the page.",
 	}, func(ctx context.Context, in *struct {
 		Name  string `path:"name"`
 		Path  string `query:"path" required:"true" doc:"The contribution's path"`
@@ -92,6 +93,7 @@ func (s *Server) registerPages(api huma.API, viewer huma.Middlewares) {
 	huma.Register(api, huma.Operation{
 		OperationID: "run-module-action", Method: http.MethodPost, Path: "/api/v1/modules/{name}/action",
 		Summary: "Run an action of a module's ui page: what a button or a form sends", Middlewares: viewer, Security: signedIn,
+		Description: "The module can require a higher role for the page or action.",
 	}, func(ctx context.Context, in *struct {
 		Name string `path:"name"`
 		Body apiModuleAction
@@ -117,6 +119,7 @@ func (s *Server) registerPages(api huma.API, viewer huma.Middlewares) {
 	sse.Register(api, huma.Operation{
 		OperationID: "stream-module-page", Method: http.MethodGet, Path: "/api/v1/modules/{name}/events",
 		Summary: "Tells when a ui page changed, so the browser refetches it", Middlewares: viewer, Security: signedIn,
+		Description: "The module can require a higher role for the page.",
 	}, map[string]any{
 		"changed": apiPageChanged{},
 		"problem": apiProblem{},

@@ -11,12 +11,11 @@ import { useDialogs } from "../components/Dialogs";
 import { Select } from "../components/Select";
 import { Table } from "../components/Table";
 import { TextField } from "../components/TextField";
-import { isStandaloneService, resourceJSONBytes, resourceMaxBytes, resourceNamePattern } from "../swarmResources";
+import { attachmentKey, isStandaloneService, resourceJSONBytes, resourceMaxBytes, resourceNamePattern, setResourceReferences } from "../swarmResources";
 
 const secretQuery = { queryKey: ["secrets"], queryFn: () => call(api.listSecrets()) } as const;
 const serviceQuery = { queryKey: ["services"], queryFn: () => call(api.listServices()) } as const;
 const secretPath = (id: string) => "/secrets/" + encodeURIComponent(id);
-const attachmentKey = (ref: SecretAttachment) => JSON.stringify([ref.service, ref.target]);
 
 function containerPath(target: string): string {
   if (!target) return "—";
@@ -195,29 +194,15 @@ function SecretDetail({ secret, secrets }: { secret: Secret; secrets: Secret[] }
     }
   }
 
-  async function setReferences(refs: SecretAttachment[], resource?: string) {
-    const [fresh, currentServices] = await Promise.all([secretQuery.queryFn(), serviceQuery.queryFn()]);
-    const byName = new Map(currentServices.map((svc) => [svc.name, svc]));
-    if (resource && !fresh.some((candidate) => candidate.id === resource)) {
-      throw new Error("The replacement secret is no longer available.");
-    }
-    const current = fresh.find((candidate) => candidate.id === secret.id);
-    const failed: string[] = [];
-    for (const ref of refs) {
-      const name = secretTarget(ref.target);
-      const service = byName.get(ref.service);
-      try {
-        if (!name || !service || service.stack || !current?.attachments.some((attachment) => attachmentKey(attachment) === attachmentKey(ref))) {
-          throw new Error("Attachment changed.");
-        }
-        await call(api.setServiceSecret(service.id, { target: name, resource }));
-      } catch {
-        failed.push(`${ref.service} (${ref.target})`);
-      }
-    }
-    const changed = refs.length - failed.length;
-    if (failed.length) throw new Error(`Updated ${changed} of ${refs.length} attachments. Could not update ${failed.join(", ")}.`);
-    return resource ? `Rotated ${changed} ${changed === 1 ? "attachment" : "attachments"}.` : "Secret detached.";
+  function setReferences(refs: SecretAttachment[], replacement?: string) {
+    return setResourceReferences(refs, {
+      id: secret.id, replacement,
+      listResources: secretQuery.queryFn,
+      listServices: serviceQuery.queryFn,
+      update: (serviceID, target, resource) => call(api.setServiceSecret(serviceID, { target, resource })),
+      mapTarget: secretTarget,
+      messages: { unavailable: "The replacement secret is no longer available.", replaced: "Rotated", detached: "Secret detached." },
+    });
   }
 
   return (

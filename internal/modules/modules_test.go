@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +15,99 @@ import (
 	"modularnost/internal/docker"
 	"modularnost/internal/firewall"
 )
+
+type moduleTransport func(*http.Request) (*http.Response, error)
+
+func (f moduleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestDiscoverModulePort(t *testing.T) {
+	for _, tc := range []struct {
+		label string
+		port  string
+	}{
+		{label: "8080", port: "8080"},
+		{label: "1", port: "1"},
+		{label: "65535", port: "65535"},
+		{label: "", port: "8080"},
+		{label: "0"},
+		{label: "65536"},
+		{label: "80@169.254.169.254"},
+		{label: "08080"},
+		{label: " 80"},
+		{label: "80 "},
+		{label: "+80"},
+		{label: "-80"},
+		{label: "abc"},
+	} {
+		t.Run("label="+tc.label, func(t *testing.T) {
+			var hosts []string
+			r := NewRegistry(nil, "secret", nil)
+			r.http.Transport = moduleTransport(func(req *http.Request) (*http.Response, error) {
+				hosts = append(hosts, req.URL.Host)
+				rec := httptest.NewRecorder()
+				_, _ = io.WriteString(rec, `{"contract":3}`)
+				return rec.Result(), nil
+			})
+			mods, err := r.discoverServices(t.Context(), []docker.Service{{
+				Name: "hello_module", Labels: map[string]string{LabelEnabled: "true", LabelPort: tc.label},
+			}})
+			if err != nil || len(mods) != 1 {
+				t.Fatalf("discovered %d modules, error %v", len(mods), err)
+			}
+			m := mods[0]
+			if tc.port == "" {
+				if m.OK() || m.State != StateError || !strings.Contains(m.Err, LabelPort) || !strings.Contains(m.Err, "1–65535") {
+					t.Errorf("invalid label produced state %q and error %q", m.State, m.Err)
+				}
+				if m.BaseURL != "" || len(hosts) != 0 {
+					t.Errorf("invalid label produced URL %q and requests to %v", m.BaseURL, hosts)
+				}
+				return
+			}
+			wantHost := "hello_module:" + tc.port
+			if !m.OK() || m.State != StateReady || m.BaseURL != "http://"+wantHost || len(hosts) != 1 || hosts[0] != wantHost {
+				t.Errorf("valid label produced state %q, error %q, URL %q, and requests to %v", m.State, m.Err, m.BaseURL, hosts)
+			}
+		})
+	}
+}
+
+func TestManifestSizeLimit(t *testing.T) {
+	const limit = 64 << 10
+	const manifest = `{"contract":3}`
+	for _, tc := range []struct {
+		name string
+		size int
+	}{
+		{name: "at the limit", size: limit},
+		{name: "one byte over the limit", size: limit + 1},
+		{name: "much larger than the limit", size: 2 * limit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.NewReader(manifest + strings.Repeat(" ", tc.size-len(manifest)))
+			r := NewRegistry(nil, "secret", nil)
+			r.http.Transport = moduleTransport(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
+			})
+			m := Module{Name: "hello", BaseURL: "http://hello_module:8080"}
+			err := r.fetchManifest(t.Context(), &m)
+			if tc.size <= limit {
+				if err != nil || m.Manifest.Contract != ContractVersion {
+					t.Fatalf("manifest at the limit: %+v, error %v", m.Manifest, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "65536 bytes") {
+				t.Errorf("oversized manifest returned error %v", err)
+			}
+			if read := tc.size - body.Len(); read != limit+1 {
+				t.Errorf("read %d bytes, want %d", read, limit+1)
+			}
+		})
+	}
+}
 
 func TestDiscoveryServesCachedListWhileRefreshingAndHonorsForget(t *testing.T) {
 	busy, release := make(chan struct{}), make(chan struct{})

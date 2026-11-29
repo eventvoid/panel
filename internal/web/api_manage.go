@@ -45,7 +45,7 @@ type webhookOutput struct {
 type moduleInstalledOutput struct{ Body apiModuleInstalled }
 
 func (s *Server) registerManage(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "create-webhook", Method: http.MethodPost, Path: "/api/v1/webhooks",
