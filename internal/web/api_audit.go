@@ -15,7 +15,7 @@ type auditListOutput struct {
 }
 
 func (s *Server) registerAudit(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 	huma.Register(api, huma.Operation{
 		OperationID: "list-audit-events", Method: http.MethodGet, Path: "/api/v1/audit",
 		Summary: "Audit events, newest first", Middlewares: admin, Security: signedIn,

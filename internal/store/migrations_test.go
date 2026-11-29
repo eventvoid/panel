@@ -86,8 +86,8 @@ func TestMigrationsPreserveExistingRows(t *testing.T) {
 	if got, err := db.Tokens(); err != nil || !slices.Equal(got, []Token{token}) {
 		t.Errorf("tokens = %+v, %v, want %+v", got, err, token)
 	}
-	if got, ok := db.Stack(stack.Name); !ok || got != stack {
-		t.Errorf("stack = %+v, found %t, want %+v", got, ok, stack)
+	if got, ok, err := db.Stack(stack.Name); err != nil || !ok || got != stack {
+		t.Errorf("stack = %+v, found %t, error %v, want %+v", got, ok, err, stack)
 	}
 	if got, err := db.WebhookByToken(webhookToken); err != nil || got != hook {
 		t.Errorf("webhook = %+v, %v, want %+v", got, err, hook)
