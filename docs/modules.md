@@ -319,7 +319,7 @@ Responses are JSON. Errors:
 
 - **401** — no token, a bad token, or the module's service is gone from the
   cluster;
-- **403** — valid token, but the permission isn't declared in the manifest.
+- **403** — valid token, but the permission has not been granted.
 
 Add `?service=<name>` to `/internal/stats` when you only care about one
 service. The panel then samples that service alone instead of opening a stats
@@ -328,8 +328,7 @@ difference between a fast page and a slow one. Each call takes about a second
 either way: CPU percent needs two samples to produce a delta, so poll on a
 timer, do not block your page render on it.
 
-Ask for the minimum. The list is visible on the Modules page, and it's what a
-cluster admin will judge your module by before installing it.
+A module installed outside the catalog can use only permissions that its current manifest requests and an administrator has approved for its module name. Its pages and navigation are available while permissions are pending. On the Modules page, **Approve** saves the full set currently requested and **Revoke** clears the approval. Catalog modules use the permissions pinned at installation. Request only the permissions the module needs.
 
 ## Gotchas
 

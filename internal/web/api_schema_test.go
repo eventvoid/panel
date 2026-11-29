@@ -104,6 +104,7 @@ func TestSchemasMatchResponseTypes(t *testing.T) {
 		"CatalogPreflightOutputBody":   catalogPreflightOutput{}.Body,
 		"ManagedRegistryPlan":          ManagedRegistryPlan{},
 		"ManagedRegistryVerifyBody":    ManagedRegistryVerifyBody{},
+		"ApproveModulePermissions":     apiApproveModulePermissions{},
 
 		"Secret":                      docker.Secret{},
 		"SecretAttachment":            docker.SecretAttachment{},
