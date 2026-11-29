@@ -1221,7 +1221,8 @@
             "enum": [
               "applied",
               "failed",
-              "unknown"
+              "unknown",
+              "ipv6_failed"
             ],
             "type": "string"
           },
@@ -1229,6 +1230,10 @@
             "type": "string"
           },
           "id": {
+            "type": "string"
+          },
+          "ipv6_error": {
+            "description": "Why the IPv6 firewall rules could not be applied",
             "type": "string"
           },
           "leader": {

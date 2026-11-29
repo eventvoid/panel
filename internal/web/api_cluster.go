@@ -49,7 +49,8 @@ type apiNode struct {
 	OS           string `json:"os,omitempty"`
 	NanoCPUs     int64  `json:"nano_cpus,omitempty" doc:"Total CPU capacity reported by Swarm, in billionths of a CPU"`
 	MemoryBytes  int64  `json:"memory_bytes,omitempty" doc:"Total RAM reported by Swarm, in bytes"`
-	Firewall     string `json:"firewall" enum:"applied,failed,unknown" doc:"Whether the node's firewall reported the current rules lately"`
+	Firewall     string `json:"firewall" enum:"applied,failed,unknown,ipv6_failed" doc:"Whether the node's firewall reported the current rules lately"`
+	IPv6Error    string `json:"ipv6_error,omitempty" doc:"Why the IPv6 firewall rules could not be applied"`
 }
 
 func toAPINodes(in []docker.Node) []apiNode {
