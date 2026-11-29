@@ -27,7 +27,7 @@ export function permissionDescription(permission: string) {
   }
 }
 
-export type Slotted = { module: string; contribution: Contribution };
+type Slotted = { module: string; contribution: Contribution };
 
 // slot lists what a role may use of one slot, from the modules that are ready.
 // The panel hides the rest as a courtesy; the proxy is what refuses it.

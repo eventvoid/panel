@@ -86,7 +86,7 @@ export function Networks() {
   );
 }
 
-export const networkNodesKey = ["network-nodes"];
+const networkNodesKey = ["network-nodes"];
 
 function useNetworkNodes() {
   return useQuery({ queryKey: networkNodesKey, queryFn: () => call(api.listNodeNetworks()) });
