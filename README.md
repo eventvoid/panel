@@ -12,6 +12,13 @@
 [![Expanded storefront stack with its services, images, and running replicas](docs/screenshots/stacks-dark.webp)](docs/screenshots/stacks-dark.webp#gh-dark-mode-only)
 [![Expanded storefront stack with its services, images, and running replicas](docs/screenshots/stacks.webp)](docs/screenshots/stacks.webp#gh-light-mode-only)
 
+## What it does
+
+- Browse live Swarm stacks and services, inspect replicas, images and digests, stream logs by replica, and edit Traefik routing labels through a form.
+- Deploy saved Compose files, redeploy services from the registry, trigger updates from CI, and review deploy history and the [audit log](docs/operations.md#audit-log). See the [operations guide](docs/operations.md).
+- Manage [networks](docs/operations.md#networks), [nodes](docs/operations.md#nodes), and [Swarm secrets, configs and local volumes](docs/swarm-resources.md).
+- See current CPU and memory for replicas across the cluster or on a service page. Use Grafana or a module for metrics history and alerts. See the [resource sizing guide](docs/resource-tuning.md).
+
 ## Installation
 
 - [New server](#new-server): install Docker, Swarm and Traefik with the panel.
@@ -93,14 +100,7 @@ that publishes 5432 is therefore unreachable from outside until an admin opens
 Containers reach each other and the outside as before. Prefer routing HTTP
 through Traefik over publishing a port.
 
-To add a server, open **Nodes**, **Add a server**, give its address and run the
-command it shows on that server. The address is allowed for a day or until the
-node appears in the swarm. Between servers of different providers a private
-network or WireGuard (`ADVERTISE_ADDR`) is still the better way. The overlay
-network is created encrypted, which costs nothing on one node. That needs the
-kernel's IPsec (`esp4`); some images switch it off, and the installer then creates
-the network plain and says so. Traffic between servers is then not encrypted: use a
-private network or WireGuard (`ADVERTISE_ADDR`) there.
+See [Nodes](docs/operations.md#nodes) to allow a server through the firewall and join it to the Swarm. Between servers of different providers, use a private network or WireGuard (`ADVERTISE_ADDR`). The overlay network is created encrypted, which costs nothing on one node. Encryption needs the kernel's IPsec (`esp4`). If the kernel image disables it, the installer reports that it created a plain network. Traffic between servers is then unencrypted, so use a private network or WireGuard there.
 
 The rules live in the kernel: a stopped service leaves them in place, a reboot clears them until the service is back (some seconds), and `uninstall.sh` removes the chains on the node it runs on.
 
@@ -152,30 +152,7 @@ hostname targeting container port `8080`. Keep the panel and agents on their
 shared stack network. Set `PANEL_AGENT_SERVICE` to `<stack-name>_agent` if
 the stack is named anything other than `panel`.
 
-On a cluster with multiple managers, pin the panel to the manager that holds its SQLite volume to prevent Swarm from starting it on another manager, where it can open an empty database, create a new admin, and show no deploy history. To update a stack managed outside the panel, change the image tag for the panel and agents in that stack's Compose and redeploy it. Back up the database volume first. **Settings → Updates** changes the running services and can rewrite the installer-managed Compose when `PANEL_STACK_FILE` is mounted. It cannot rewrite the Compose stored in Portainer.
-
-Expand a version under **Release notes** to read its formatted changelog.
-Expand **Manual update** for a SQLite backup command and the installer command.
-Run the backup on the node that holds the database volume. Keep the backup
-directory outside that volume. If a migration ran, restoring the old image
-also requires restoring the pre-update database.
-
-When upgrading across a change to the internal token format, redeploy the
-whole panel stack on the same version, including the agents and firewall.
-For installer-managed stacks, re-run the installer with the current settings.
-Mixed versions cannot authenticate to each other during the rollout.
-
-**Updates** shows the latest self-update, its Swarm rollout status and the path of the pre-update database copy. If Swarm rolls the service back, check whether the database needs restoring before retrying. A rollback leaves the database as it is, and the Updates page warns when the database schema is newer than the running panel supports.
-
-The panel checks the release image in the registry before starting an update.
-When the panel and agents use the same image repository, both use the same
-verified digest.
-
-After a successful self-update, the panel keeps the current rollback copy
-and the two most recent older copies from confirmed updates. It prunes older
-copies it created in the `<database>.update-backups` directory. Backups made
-by earlier panel versions next to the database can be reviewed and removed
-manually.
+On a cluster with multiple managers, pin the panel to the manager that holds its SQLite volume to prevent Swarm from starting it on another manager, where it can open an empty database, create a new admin, and show no deploy history. See [panel update and roll back](docs/operations.md#panel-update-and-roll-back) for updating a manual deployment.
 
 ### Image tags and settings
 
@@ -238,215 +215,25 @@ still permits Docker API calls. Keep the socket private.
 | `PANEL_UPDATE_CHECK` | on | `off` stops the panel from asking GitHub for new releases |
 | `PANEL_STACK_FILE` | unset | the installer's compose file, mounted into the panel: an update from the panel retags its image lines |
 | `PANEL_REGISTRY_KEY_FILE` | unset | path to a file with a 32-byte hex key for saved private registry tokens |
-| `PANEL_TRUSTED_PROXIES` | unset | addresses or CIDR ranges of the proxies in front of the panel, comma separated; see below |
-
-Sign-in attempts are slowed down per client address and per user name: after five wrong passwords the wait doubles, up to a minute, and the answer is `429` with `Retry-After`. Behind a proxy the panel sees the proxy's address for every client, so it reads the client from `X-Forwarded-For` only when the request comes from an address in `PANEL_TRUSTED_PROXIES`; the installer sets it to its own network. For HTTPS terminated by a proxy, configure the same setting so the panel recognizes `X-Forwarded-Proto: https`. Over HTTPS, the panel sets secure session cookies and sends a one-year HSTS policy with its web UI responses. The policy applies only to the panel's hostname. Do not put a range there that clients can reach the panel from.
-
-Expired sessions and API tokens are cleaned up at startup and every six hours.
+| `PANEL_TRUSTED_PROXIES` | unset | addresses or CIDR ranges of the proxies in front of the panel, comma separated; see [Users and API tokens](docs/operations.md#users-and-api-tokens) |
 
 The container health check uses `PANEL_ADDR` to reach `/healthz` in panel
 mode and `/health` in agent mode. The firewall has no HTTP listener, so
 the installer disables its health check.
 
-### Webhooks
-
-Copy the URL when you create a webhook and send a `POST` to trigger it.
-The panel stores a hash and returns the secret path only at creation.
-Existing webhook URLs keep working after upgrade. Older database backups and
-proxy access logs can contain usable URLs, so protect those files and replace
-any webhook whose URL was exposed. The hook endpoint allows 60 requests per
-minute per client IP and returns `429` with `Retry-After` above that limit.
-
-### Networks
-
-Open **Networks** to view Swarm overlay networks and the local networks on each
-node. Admins can create networks and remove unused user-defined networks.
-For local networks, choose a node and a driver. A node whose agent is
-unavailable is marked in the inventory. The network details show IPv4, IPv6,
-and MAC addresses alongside the container names.
-
-Open **Networks** on a service to review its connections and aliases. Admins
-can stage connections and disconnections and apply them together. For a stack
-managed by the panel, review the updated Compose file before redeploying.
-For an external stack, change the source Compose file and redeploy it from
-the system that owns it.
-
-### Private registry images
-
-In **Settings → Registries**, save a pull token for the registry hostname
-(for example `ghcr.io` or `registry.example.net:5000`). Select that registry
-when deploying a stack or installing a module, and use image references
-from the same host. A stack can select one registry and still use public
-images. Deploys and webhooks reuse the saved selection. Paste new credentials
-under the same host to rotate the token.
-
-The installer creates `/etc/modularnost/registry-key` on install or re-run.
-For a manual installation, generate a key with `openssl rand -hex 32`,
-mount the file into the panel and set `PANEL_REGISTRY_KEY_FILE`. Back up
-the key separately from SQLite. Both are needed to restore saved tokens.
-Use HTTPS for the panel and registry. Removing credentials in the panel
-does not revoke tokens already passed to Swarm. Revoke or rotate the token
-at the registry when removing access.
-
-## What it does
-
-- **Services** — stacks, replicas, image and digest. Read live from the Docker
-  API and never mirrored into the database, so the UI can't lie about the
-  cluster. Each service has its own page: overview, logs, deploy history,
-  Traefik labels and webhooks.
-- **Update** — force-update that re-pulls the image from the registry, so a CI
-  push is enough to roll a service forward.
-- **Stacks** — deploy, edit and redeploy saved Compose files. Browse services in existing stacks and see the last deployment recorded by the panel and the latest Swarm service update. The YAML editor highlights syntax, suggests Compose keys and values, and flags issues inline.
-- **Logs** — SSE stream, filter by replica, pause. Lines from different replicas are tagged with their slot: `[1]`, `[2]`. Lines longer than 1 MiB end with `[line truncated]` and the stream continues with the next line.
-- **Traefik** — a form instead of hand-editing labels. The panel only writes
-  labels; Traefik picks them up on its own.
-- **Webhooks** — `POST /hook/<secret>` from CI.
-- **Deploy history** — the one thing Swarm itself doesn't keep. Select **Load more** on the Deploys page or a service's Deploys tab to see older entries.
-- **Audit log** — admins can review the last 90 days of write requests under Settings.
-- **Secrets** — admins can create secrets, inspect service attachments, and
-  preview rotation for standalone services. Edit the Compose file to change
-  a stack's secret references.
-- **Configs** — admins can inspect and download config contents, create
-  replacement versions and update standalone service references. Update
-  Compose to change a stack's config references.
-- **Resources** — current CPU and memory of every replica, cluster-wide and per service. Current numbers only: history, graphs and alerts belong in Grafana or in a module. The panel warns when some nodes did not report.
-- **Roles and tokens** — see below.
-
-SQLite holds panel-owned data such as Compose files, deploy history, users,
-webhooks, firewall settings and encrypted registry credentials.
-
-### Stack environment variables
-
-In the stack editor, enter one `NAME=value` per line and reference it in the Compose file with `${NAME}`. For example, set `IMAGE_TAG=1.28` and use `image: nginx:${IMAGE_TAG}`. To pass a value to a container, reference it in that service's `environment` section. The panel exposes only stack variables and the Docker CLI's required settings to Compose interpolation.
-
-The panel treats everything after the first `=` as the literal value. Use
-`NAME=` for an empty value. Remove a line and deploy to remove that variable.
-After a successful deploy, the panel saves the variables for editing and
-redeploying the stack. Stack variables are stored in plaintext in SQLite and
-are visible to panel admins. Use Docker Swarm secrets for sensitive values.
-
-### Screenshots
+## Screenshots
 
 ![Service overview showing the image, redeploy action, and CPU, memory, and network usage for each replica](docs/screenshots/service-overview.webp)
 
 ![Live logs for replica 2 of the storefront API, with a history selector and pause control](docs/screenshots/service-logs.webp)
 
-## Metrics across nodes
-
-Docker has no cluster-wide stats API: a manager's socket only sees its own
-containers. So the same binary also runs as a node agent — a `global` service
-that reports its node and nothing else. The panel finds every replica through
-`tasks.<agent service>` and merges what they send.
-
-[stack.yml](stack.yml) already includes it. Two things it needs:
-
-- `PANEL_MODULE_SECRET` must be **the same fixed value** for the panel and the
-  agents (the per-start default cannot be shared), and
-- `PANEL_AGENT_SERVICE` on the panel must name the agent service.
-
-Leave `PANEL_AGENT_SERVICE` unset on a single node and the panel reads its own
-socket, exactly as before — no agent to deploy.
-
-The built-in agent reads local Docker stats. Its endpoint stays on the
-overlay network and requires a token derived from the shared secret.
-
-### Resource sizing
-
-Use [the resource sizing guide](docs/resource-tuning.md) to measure panel and
-agent usage and choose limits for your cluster.
-
-## Roles
-
-| | viewer | operator | admin |
-| --- | --- | --- | --- |
-| View stacks, services, logs, deploy history, stats, networks, and volumes | ✔ | ✔ | ✔ |
-| Redeploy services and stacks | | ✔ | ✔ |
-| Create, edit, or delete stacks and delete services | | | ✔ |
-| Access Nodes, Ports, Secrets, Configs, Registries, Updates, Traefik, webhooks, users, and tokens | | | ✔ |
-| Manage networks, volumes, and module installations | | | ✔ |
-
-Module access depends on each contribution's minimum role.
-
-CI tokens are created on the Users page and sent as `Authorization: Bearer <token>`. A token's role can be the same as its owner's or weaker.
-
-## Webhook from CI
-
-Create a webhook in the UI, then call its URL after pushing an image:
-
-```yaml
-- run: curl -fsS -X POST https://panel.example.com/hook/${{ secrets.PANEL_HOOK }}
-```
-
-The request body is ignored — the secret in the URL is the authentication.
-
 ## Modules
 
-A module is a separate service in Swarm, not a plugin inside the panel: it
-crashes and upgrades independently, and can be written in any language. The
-core discovers it by labels and talks to it over HTTP on the overlay network.
+Modules are separate Swarm services that the panel discovers by labels. Administrators can browse **Modules → Catalog** or use **Install from image** for third-party and private images. See the [module catalog](docs/catalog.md) to install modules and the [module contract and service labels](docs/modules.md#service-labels) to write one.
 
-```text
-panel.module=true
-panel.module.name=hello
-panel.module.version=0.1.0
-panel.module.port=8080        # optional
-```
+## Project links
 
-A module answers `GET /manifest`:
-
-```json
-{"name":"hello","version":"0.1.0",
- "contract":3,"contributions":[{"slot":"nav","title":"Hello","path":"/"}],
- "permissions":["service:read","service:update"]}
-```
-
-Modules installed outside the catalog can use a permission only when their current manifest requests it and an administrator approves it on the Modules page. Modules have no direct access to the Docker socket.
-
-**After upgrading**, existing modules installed outside the catalog lose their permissions until an administrator approves them under **Modules → Installed**.
-
-Administrators can browse **Modules → Catalog**, then install a compatible
-module or open its installation guide. The catalog is fetched hourly from
-[modularnost/module-catalog](https://github.com/modularnost/module-catalog).
-If a refresh fails, cached entries remain visible and installations wait for
-a successful refresh. **Installed** shows the cluster's modules. Use
-**Install from image** for third-party and private images.
-
-Modules installed from the catalog use the approved image digest and
-permissions. A module with a data volume stays on its selected Swarm node.
-Removing its service keeps the volume and placement for reinstallation.
-
-Writing one: [docs/modules.md](docs/modules.md). What exists:
-[docs/catalog.md](docs/catalog.md). The bundled examples double as skeletons to
-copy:
-
-- [examples/hello-module](examples/hello-module) — manifest, page, one action
-- [examples/metrics-module](examples/metrics-module) — CPU and memory per replica
-
-## Development
-
-```sh
-go test ./...
-```
-
-The version shown in the UI and on `/healthz` is stamped at build time; a plain
-`go build` says `dev`:
-
-```sh
-go build -ldflags "-X main.version=$(git describe --tags --always)"
-docker build --build-arg VERSION=v1.2.3 -t modularnost:latest .
-```
-
-`GET /healthz` needs no authentication and answers `ok <version>` — that is what
-an uptime check or a load balancer should ask.
-
-Layout: [internal/docker](internal/docker) — the only place that touches the
-Docker API; [internal/store](internal/store) — SQLite and versioned migrations;
-[internal/web](internal/web) — HTTP handlers and the embedded UI entry point;
-[internal/modules](internal/modules) — module discovery.
-
-Project scope and design decisions live in
-[docs/architecture.md](docs/architecture.md); how to contribute is in
-[CONTRIBUTING.md](CONTRIBUTING.md).
+See the [documentation index](docs/README.md) for the guides, [CONTRIBUTING.md](CONTRIBUTING.md) for the project workflow, and [Architecture](docs/architecture.md) for design decisions and development notes.
 
 The [GitHub Releases page](https://github.com/modularnost/panel/releases) is the changelog.
 
