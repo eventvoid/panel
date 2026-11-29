@@ -13,6 +13,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 )
 
@@ -35,16 +36,21 @@ func ValidRole(r string) bool { return rank[r] > 0 }
 const pbkdf2Iter = 600_000
 
 func HashPassword(password string) (string, error) {
+	iterations := pbkdf2Iter
+	// Fewer iterations keep tests fast, and each hash records its own count.
+	if testing.Testing() {
+		iterations = 1_000
+	}
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	key, err := pbkdf2.Key(sha256.New, password, salt, pbkdf2Iter, 32)
+	key, err := pbkdf2.Key(sha256.New, password, salt, iterations, 32)
 	if err != nil {
 		return "", err
 	}
 	b64 := base64.RawStdEncoding.EncodeToString
-	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s", pbkdf2Iter, b64(salt), b64(key)), nil
+	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s", iterations, b64(salt), b64(key)), nil
 }
 
 func CheckPassword(hash, password string) bool {
