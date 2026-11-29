@@ -21,7 +21,7 @@ type configDetail struct {
 }
 
 func (s *Server) registerConfigs(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 	huma.Register(api, huma.Operation{OperationID: "list-configs", Method: http.MethodGet, Path: "/api/v1/configs", Summary: "List configs and service attachments", Middlewares: admin, Security: signedIn},
 		func(ctx context.Context, _ *struct{}) (*struct {
 			Body []docker.Config `nullable:"false"`

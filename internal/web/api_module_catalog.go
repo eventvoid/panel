@@ -123,7 +123,7 @@ func (in apiCatalogInstall) confirm(entry modules.CatalogEntry) error {
 }
 
 func (s *Server) registerModuleCatalog(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 	s.registerManagedRegistry(api, admin)
 	s.registerManagedBuilder(api, admin)
 	huma.Register(api, huma.Operation{

@@ -58,7 +58,7 @@ func resourceProblem(err error) error {
 }
 
 func (s *Server) registerSecrets(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 	huma.Register(api, huma.Operation{OperationID: "list-secrets", Method: http.MethodGet, Path: "/api/v1/secrets", Summary: "List secret metadata and service attachments", Middlewares: admin, Security: signedIn},
 		func(ctx context.Context, _ *struct{}) (*struct {
 			Body []docker.Secret `nullable:"false"`

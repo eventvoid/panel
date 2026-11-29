@@ -43,7 +43,7 @@ func validRegistryHost(host string) bool {
 }
 
 func (s *Server) registerRegistries(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 	path := "/api/v1/registries"
 	huma.Register(api, huma.Operation{
 		OperationID: "list-registries", Method: http.MethodGet, Path: path,

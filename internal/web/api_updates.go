@@ -68,7 +68,7 @@ func (s *Server) updatesOutput(ctx context.Context) (*updatesOutput, error) {
 }
 
 func (s *Server) registerUpdates(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "get-updates", Method: http.MethodGet, Path: "/api/v1/updates",
