@@ -306,11 +306,7 @@ resets its counters.
 
 `node` is the node the replica runs on. A node whose agent cannot be reached comes back as a single row with `err` set instead of numbers — render it, do not drop it, or a broken node looks like an idle one. On a single-node install without agents every row carries that node's own name. The optional `partial` field is `true` on error rows for failed agent discovery or unresponsive nodes.
 
-Responses are JSON. Errors:
-
-- **401** — no token, a bad token, or the module's service is gone from the
-  cluster;
-- **403** — valid token, but the permission isn't declared in the manifest.
+Successful module API responses with a body use JSON. `/internal/*` errors use the HTTP status code and a newline-terminated plain text message (`Content-Type: text/plain; charset=utf-8`). Use the status code to handle failures. `401` means a missing or invalid token or a module service missing from the cluster. `403` can mean a missing manifest permission or an attempt to change an image on a service the module did not create.
 
 Add `?service=<name>` to `/internal/stats` when you only care about one
 service. The panel then samples that service alone instead of opening a stats
