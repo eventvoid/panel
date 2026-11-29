@@ -27,8 +27,8 @@ const stackLabel = "com.docker.stack.namespace"
 
 type Client struct{ api *client.Client }
 
-func New() (*Client, error) {
-	c, err := client.New(client.FromEnv)
+func New(opts ...client.Opt) (*Client, error) {
+	c, err := client.New(append([]client.Opt{client.FromEnv}, opts...)...)
 	if err != nil {
 		return nil, err
 	}

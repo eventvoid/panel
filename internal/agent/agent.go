@@ -72,6 +72,7 @@ type Collector struct {
 	samplesMu  sync.Mutex
 	samples    map[string]*statsSample
 	collecting int
+	sampleNow  func() time.Time
 }
 
 func NewCollector(service, port, secret string, local *docker.Client) *Collector {
