@@ -241,5 +241,6 @@ func (s *Server) registerAPI(mux *http.ServeMux) huma.API {
 	s.registerUpdates(api)
 	s.registerUpdateApply(api)
 	s.registerUpdateRollback(api)
+	s.registerAudit(api)
 	return api
 }

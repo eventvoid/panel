@@ -310,6 +310,7 @@ at the registry when removing access.
   labels; Traefik picks them up on its own.
 - **Webhooks** — `POST /hook/<secret>` from CI.
 - **Deploy history** — the one thing Swarm itself doesn't keep.
+- **Audit log** — admins can review the last 90 days of write requests under Settings.
 - **Secrets** — admins can create secrets, inspect service attachments, and
   preview rotation for standalone services. Edit the Compose file to change
   a stack's secret references.

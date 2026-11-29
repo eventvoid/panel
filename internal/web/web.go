@@ -32,6 +32,8 @@ import (
 // Version is set by main at build time.
 var Version = "dev"
 
+const hookRoute = "/hook/{token}"
+
 type Server struct {
 	Docker             *docker.Client
 	Metrics            *agent.Collector
@@ -82,7 +84,7 @@ func (s *Server) streamContext(ctx context.Context) (context.Context, func()) {
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	// Webhooks and modules authenticate themselves; roles do not apply.
-	mux.HandleFunc("POST /hook/{token}", s.hook)
+	mux.HandleFunc(http.MethodPost+" "+hookRoute, s.hook)
 	mux.HandleFunc("GET /internal/services", s.moduleAuth("service:read", s.apiServices))
 	mux.HandleFunc("GET /internal/stats", s.moduleAuth("stats:read", s.apiStats))
 	mux.HandleFunc("POST /internal/services/{name}/update", s.moduleAuth("service:update", s.apiUpdateService))
@@ -117,7 +119,7 @@ func (s *Server) Routes() http.Handler {
 			spa(w, r)
 		})
 	}
-	return mux
+	return s.auditRequests(mux)
 }
 
 func fail(w http.ResponseWriter, err error) {
@@ -259,6 +261,8 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
+	actor := "webhook#" + strconv.FormatInt(hook.ID, 10)
+	setAuditActor(r, actor, "webhook")
 	if err := s.DB.TouchWebhook(hook.ID); err != nil {
 		log.Printf("webhook %d: %v", hook.ID, err)
 	}
@@ -267,7 +271,7 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 	}
 	finish, _ := s.DB.StartDeploy(store.DeployEvent{
 		ServiceName: hook.ServiceName, StackName: hook.StackName,
-		Source: "webhook", TriggeredBy: "webhook#" + strconv.FormatInt(hook.ID, 10),
+		Source: "webhook", TriggeredBy: actor,
 	})
 
 	var d docker.Deploy
