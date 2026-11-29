@@ -29,9 +29,7 @@ Let's Encrypt certificate and the panel behind it:
 curl -fsSL https://raw.githubusercontent.com/modularnost/panel/main/scripts/install.sh | sh
 ```
 
-It asks for the domain and for an email for Let's Encrypt; an empty email skips
-TLS and serves plain HTTP — for an internal network Let's Encrypt cannot reach.
-The admin password is printed once at the end.
+It asks for the domain and for an email for Let's Encrypt. For an internal network Let's Encrypt cannot reach, an empty email skips TLS and the installer warns that HTTP traffic is unencrypted. The admin password is printed once at the end.
 
 Run it as root.
 
@@ -52,6 +50,7 @@ and keys live in `/etc/modularnost`.
 | `EMAIL` | asked | Let's Encrypt account; empty means plain HTTP |
 | `PANEL_VERSION` | `latest` | image tag, see the table below |
 | `PANEL_IMAGE` | `ghcr.io/modularnost/panel:$PANEL_VERSION` | your own build |
+| `TRAEFIK_IMAGE` | `traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17` | Traefik image |
 | `PANEL_STACK` | `panel` | stack name |
 | `ADVERTISE_ADDR` | detected | swarm address, if the host has several |
 | `FIREWALL` | `on` | `off` leaves the host's firewall as it was, see [Ports](#ports) |

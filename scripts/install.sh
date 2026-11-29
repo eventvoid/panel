@@ -24,6 +24,7 @@ EMAIL_GIVEN=${EMAIL+yes}
 EMAIL=${EMAIL:-}
 VERSION=${PANEL_VERSION:-latest}
 IMAGE=${PANEL_IMAGE:-ghcr.io/modularnost/panel:$VERSION}
+TRAEFIK_IMAGE=${TRAEFIK_IMAGE:-traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17}
 STACK=${PANEL_STACK:-panel}
 NET=${PANEL_NETWORK:-modularnost}
 CONFIG=${PANEL_CONFIG:-/etc/modularnost}
@@ -380,7 +381,7 @@ if [ "$MODE" = standalone ]; then
 cat >"$CONFIG/stack.yml" <<COMPOSE
 services:
   traefik:
-    image: traefik:v3
+    image: $TRAEFIK_IMAGE
     command:
       - --providers.swarm=true
       - --providers.swarm.network=$NET
@@ -554,6 +555,9 @@ summary() {
 		printf '  Address   %shttp://%s:%s%s\n' "$BLUE" "$ADDRESS" "$PORT" "$OFF"
 	else
 		printf '  Address   %s%s://%s%s\n' "$BLUE" "$SCHEME" "$DOMAIN" "$OFF"
+	fi
+	if [ "$SCHEME" = http ]; then
+		warn "plain HTTP: passwords, session cookies and node tokens cross the network unencrypted; use this only on a trusted network"
 	fi
 	if [ "$FIREWALL" = off ]; then
 		echo "  Firewall  ${FW_NOTE:-off}"
