@@ -70,6 +70,8 @@ the cluster. A small service on every node, `firewall`, keeps one iptables chain
 of its own, `MODULARNOST`, in step with the panel; it holds `NET_ADMIN` and the
 host's network and nothing else, and listens on nothing.
 
+The **Nodes** page shows **IPv6 rules not applied** and the error when a node applies its IPv4 rules but fails to apply IPv6 rules.
+
 | Port | Open to | |
 | --- | --- | --- |
 | SSH (the ports `sshd` listens on, and 22) | everyone | never closed by this |
