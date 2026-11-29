@@ -304,8 +304,7 @@ at the registry when removing access.
 - **Stacks** — deploy, edit and redeploy saved Compose files. Browse services
   in existing stacks and see the last deployment recorded by the panel and
   the latest Swarm service update.
-- **Logs** — SSE stream, filter by replica, pause. Lines from different
-  replicas are tagged with their slot: `[1]`, `[2]`.
+- **Logs** — SSE stream, filter by replica, pause. Lines from different replicas are tagged with their slot: `[1]`, `[2]`. Lines longer than 1 MiB end with `[line truncated]` and the stream continues with the next line.
 - **Traefik** — a form instead of hand-editing labels. The panel only writes
   labels; Traefik picks them up on its own.
 - **Webhooks** — `POST /hook/<secret>` from CI.
