@@ -40,7 +40,7 @@ func approvedBuildKitRecipe(bundle ModuleBundle) ([][]byte, error) {
 	return result, nil
 }
 
-func (c *Client) ProvisionBuildKit(ctx context.Context, bundle ModuleBundle, overlay, node, volume string) (_ string, err error) {
+func (c *Client) ProvisionBuildKit(ctx context.Context, bundle ModuleBundle, overlay, node, volume string) (string, error) {
 	files, err := approvedBuildKitRecipe(bundle)
 	if err != nil {
 		return "", err
@@ -64,10 +64,22 @@ func (c *Client) ProvisionBuildKit(ctx context.Context, bundle ModuleBundle, ove
 	if !errdefs.IsNotFound(err) {
 		return "", err
 	}
-
-	networks, err := c.Networks(ctx)
+	worker, err := c.createBuildKit(ctx, files, n.ID, node, volume, recipe)
 	if err != nil {
 		return "", err
+	}
+	if err := c.waitForBuildKit(ctx); err != nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		return "", errors.Join(err, c.RemoveService(cleanup, worker))
+	}
+	return worker, nil
+}
+
+func (c *Client) buildKitBlockedSubnets(ctx context.Context) ([]string, error) {
+	networks, err := c.Networks(ctx)
+	if err != nil {
+		return nil, err
 	}
 	var subnets []string
 	for _, net := range networks {
@@ -82,13 +94,17 @@ func (c *Client) ProvisionBuildKit(ctx context.Context, bundle ModuleBundle, ove
 	}
 	gateway, err := c.api.NetworkInspect(ctx, "docker_gwbridge", client.NetworkInspectOptions{})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	for _, addr := range gateway.Network.IPAM.Config {
 		if addr.Subnet.IsValid() {
 			subnets = append(subnets, addr.Subnet.String())
 		}
 	}
+	return subnets, nil
+}
+
+func (c *Client) buildKitSecrets(ctx context.Context) ([]*swarm.SecretReference, error) {
 	var secrets []*swarm.SecretReference
 	for alias, target := range map[string]string{
 		"builder_buildkit_ca":                  "buildkit-ca.pem",
@@ -100,11 +116,15 @@ func (c *Client) ProvisionBuildKit(ctx context.Context, bundle ModuleBundle, ove
 	} {
 		secret, err := c.secretReference(ctx, alias)
 		if err != nil {
-			return "", fmt.Errorf("read BuildKit secret %s: %w", alias, err)
+			return nil, fmt.Errorf("read BuildKit secret %s: %w", alias, err)
 		}
 		secrets = append(secrets, &swarm.SecretReference{SecretID: secret.ID, SecretName: secret.Spec.Name,
 			File: &swarm.SecretReferenceFileTarget{Name: "/etc/buildkit/tls/" + target, UID: "0", GID: "0", Mode: 0o400}})
 	}
+	return secrets, nil
+}
+
+func (c *Client) ensureBuildKitConfigs(ctx context.Context, files [][]byte) ([]*swarm.ConfigReference, error) {
 	var configs []*swarm.ConfigReference
 	for i, target := range []string{"/etc/buildkit/buildkitd.toml", "/etc/buildkit/network.sh"} {
 		data := files[i+1]
@@ -114,13 +134,29 @@ func (c *Client) ProvisionBuildKit(ctx context.Context, bundle ModuleBundle, ove
 		if errdefs.IsNotFound(err) {
 			config.ID, err = c.CreateConfig(ctx, name, data)
 		} else if err == nil && !bytes.Equal(config.Spec.Data, data) {
-			return "", fmt.Errorf("%w: a worker config with different contents already exists", errdefs.ErrConflict)
+			return nil, fmt.Errorf("%w: a worker config with different contents already exists", errdefs.ErrConflict)
 		}
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		configs = append(configs, &swarm.ConfigReference{ConfigID: config.ID, ConfigName: name,
 			File: &swarm.ConfigReferenceFileTarget{Name: target, UID: "0", GID: "0", Mode: 0o444}})
+	}
+	return configs, nil
+}
+
+func (c *Client) createBuildKit(ctx context.Context, files [][]byte, networkID, node, volume, recipe string) (string, error) {
+	subnets, err := c.buildKitBlockedSubnets(ctx)
+	if err != nil {
+		return "", err
+	}
+	secrets, err := c.buildKitSecrets(ctx)
+	if err != nil {
+		return "", err
+	}
+	configs, err := c.ensureBuildKitConfigs(ctx, files)
+	if err != nil {
+		return "", err
 	}
 	one := uint64(1)
 	out, err := c.api.ServiceCreate(ctx, client.ServiceCreateOptions{Spec: swarm.ServiceSpec{
@@ -129,7 +165,7 @@ func (c *Client) ProvisionBuildKit(ctx context.Context, bundle ModuleBundle, ove
 		Mode:         swarm.ServiceMode{Replicated: &swarm.ReplicatedService{Replicas: &one}},
 		TaskTemplate: swarm.TaskSpec{
 			Placement: &swarm.Placement{Constraints: []string{"node.id==" + node}},
-			Networks:  []swarm.NetworkAttachmentConfig{{Target: n.ID, Aliases: []string{"buildkitd"}}},
+			Networks:  []swarm.NetworkAttachmentConfig{{Target: networkID, Aliases: []string{"buildkitd"}}},
 			ContainerSpec: &swarm.ContainerSpec{
 				Image: buildKitImage, Command: []string{"/bin/sh"}, Args: []string{"/etc/buildkit/network.sh"},
 				Env:           []string{"BUILDKIT_BLOCKED_SUBNETS=" + strings.Join(subnets, " ")},
@@ -144,15 +180,7 @@ func (c *Client) ProvisionBuildKit(ctx context.Context, bundle ModuleBundle, ove
 			},
 		},
 	}, QueryRegistry: true})
-	if err != nil {
-		return "", err
-	}
-	if err := c.waitForBuildKit(ctx); err != nil {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		defer cancel()
-		return "", errors.Join(err, c.RemoveService(cleanup, out.ID))
-	}
-	return out.ID, nil
+	return out.ID, err
 }
 
 func (c *Client) buildKitTask(ctx context.Context) (string, error) {
