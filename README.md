@@ -318,10 +318,7 @@ webhooks, firewall settings and encrypted registry credentials.
 
 ### Stack environment variables
 
-In the stack editor, enter one `NAME=value` per line and reference it in the
-Compose file with `${NAME}`. For example, set `IMAGE_TAG=1.28` and use
-`image: nginx:${IMAGE_TAG}`. To pass a value to a container, reference it in
-that service's `environment` section.
+In the stack editor, enter one `NAME=value` per line and reference it in the Compose file with `${NAME}`. For example, set `IMAGE_TAG=1.28` and use `image: nginx:${IMAGE_TAG}`. To pass a value to a container, reference it in that service's `environment` section. The panel exposes only stack variables and the Docker CLI's required settings to Compose interpolation.
 
 The panel treats everything after the first `=` as the literal value. Use
 `NAME=` for an empty value. Remove a line and deploy to remove that variable.

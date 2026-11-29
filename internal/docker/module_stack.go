@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -162,7 +161,7 @@ func RenderCatalogStack(ctx context.Context, bundle ModuleBundle, spec CatalogSt
 		}
 		args = append(args, "--compose-file", dest)
 	}
-	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd := dockerCommand(ctx, args...)
 	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
