@@ -376,11 +376,13 @@ func (s Spec) Sig() string {
 	return hex.EncodeToString(sum[:6])
 }
 
+const CoreRequestTimeout = 15 * time.Second
+
 // Run is the firewall service: ask the panel what to allow, apply it, say what
 // happened, and do it again. The panel being away leaves the last rules in
 // place, which is the safe side of that.
 func Run(ctx context.Context, coreURL, secret, node string, every time.Duration) {
-	c := &http.Client{Timeout: 15 * time.Second}
+	c := &http.Client{Timeout: CoreRequestTimeout}
 	var rules ruleState
 	var lastSig, lastErr string
 	for {
