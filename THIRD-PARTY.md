@@ -59,6 +59,10 @@ templates, password hashing and crypto are all stdlib.
 | --- | --- |
 | React, React DOM, React Router, TanStack Query, bundled into the SPA (`web/`) | MIT |
 | `react-markdown` and `remark-gfm` (formatted release notes), bundled into the SPA | MIT |
+| CodeMirror (`codemirror` and `@codemirror/*`) and its runtime dependencies (Lezer, `@marijn/find-cluster-break`, `crelt`, `style-mod`, `w3c-keyname`) | MIT |
+| `yaml` (Compose YAML parsing) | ISC |
+| `@cfworker/json-schema` (Compose schema validation) | MIT |
+| Compose JSON schema from `compose-spec/compose-spec` at `6b3a2a93e77c30ded1aa8264307e74d1208a6eae` | Apache-2.0 |
 | `@material/web` (the select, dialog, text field and switch) and `@material/material-color-utilities` (the palette from the seed color), bundled into the SPA | Apache-2.0 |
 | The paths of the Material Symbols Outlined icons in `web/src/components/Icon.tsx`, from `@material-symbols/svg-400` 0.48.0 (the package itself is not a dependency) | Apache-2.0 |
 

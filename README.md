@@ -296,9 +296,7 @@ at the registry when removing access.
   Traefik labels and webhooks.
 - **Update** — force-update that re-pulls the image from the registry, so a CI
   push is enough to roll a service forward.
-- **Stacks** — deploy, edit and redeploy saved Compose files. Browse services
-  in existing stacks and see the last deployment recorded by the panel and
-  the latest Swarm service update.
+- **Stacks** — deploy, edit and redeploy saved Compose files. Browse services in existing stacks and see the last deployment recorded by the panel and the latest Swarm service update. The YAML editor highlights syntax, suggests Compose keys and values, and flags issues inline.
 - **Logs** — SSE stream, filter by replica, pause. Lines from different
   replicas are tagged with their slot: `[1]`, `[2]`.
 - **Traefik** — a form instead of hand-editing labels. The panel only writes
