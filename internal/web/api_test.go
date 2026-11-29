@@ -421,6 +421,16 @@ func TestToAPIModules(t *testing.T) {
 	}
 }
 
+func TestToAPIModulesShowsLabelError(t *testing.T) {
+	const reason = "panel.module.port must be a decimal port in the range 1–65535 without leading zeros"
+	got := toAPIModules([]modules.Module{{
+		Name: "broken", State: modules.StateError, Err: reason, LabelError: reason,
+	}})
+	if len(got) != 1 || got[0].OK || got[0].State != modules.StateError || got[0].Error != reason {
+		t.Fatalf("invalid module label should show its reason: %+v", got)
+	}
+}
+
 func TestAPIUsersAndTokensNeverExposeSecrets(t *testing.T) {
 	c, base, db := apiServer(t)
 	root, err := db.CreateUser("root", "root-pass-1", store.RoleAdmin)

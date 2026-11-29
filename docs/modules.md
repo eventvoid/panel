@@ -54,7 +54,7 @@ the Modules page — the reason is printed there instead of the `ok` status.
 | `panel.module` | `true` | required, or the module stays invisible |
 | `panel.module.name` | `hello` | the name of the module; changing it changes the token too |
 | `panel.module.version` | `0.1.0` | display only |
-| `panel.module.port` | `8080` | optional, defaults to 8080 |
+| `panel.module.port` | `8080` | optional decimal number from 1 to 65535 without signs, spaces or leading zeros (default 8080) |
 
 The core connects to `http://<swarm service name>:<port>`, resolved by Swarm's
 DNS. Don't publish that port — from the outside the module is reachable only
@@ -149,11 +149,7 @@ URL and asks again when it changes.
 The panel parses and encodes these parameters before forwarding them. Repeated
 values are preserved, and invalid query syntax returns HTTP 400.
 
-`ui` is the version of the vocabulary: `1`. A block the panel does not know is
-shown as unsupported and the rest of the page still draws, so a module may use
-blocks of a newer panel on an older one. Text is only text: no HTML, no styles,
-no scripts. A document is refused over 1 MiB, 200 blocks, 8 series in a chart or
-2000 points in a series.
+`ui` is the version of the vocabulary: `1`. A block the panel does not know is shown as unsupported and the rest of the page still draws, so a module may use blocks of a newer panel on an older one. Text is only text: no HTML, no styles, no scripts. A document is refused over 1 MiB, 200 blocks, 8 series in a chart or 2000 points in a series. A manifest is refused over 64 KiB.
 
 | Block | Fields |
 | --- | --- |
