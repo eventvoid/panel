@@ -291,10 +291,11 @@ func (c *Client) DistributionInspect(ctx context.Context, image, auth string) (r
 	return res.DistributionInspect, err
 }
 
-// updateSpec applies change to the service's spec; img is the image without
-// its digest pin.
+// RegistryAuth returns encoded registry credentials for an image and its service labels.
 type RegistryAuth func(image string, labels map[string]string) (string, error)
 
+// updateSpec applies change to the service's spec. It passes the image without
+// its digest pin to change.
 func (c *Client) updateSpec(ctx context.Context, nameOrID string, auth RegistryAuth, change func(spec *swarm.ServiceSpec, img string)) (Deploy, error) {
 	var d Deploy
 	// Swarm bumps the service version itself while tasks converge, and then

@@ -18,7 +18,7 @@ services:
       replicas: 1
       placement:
         constraints:
-          - node.role == manager      # docker.sock lives on managers only
+          - node.role == manager      # The panel uses the Swarm manager API.
         # The SQLite file lives on one node; with several managers, uncomment:
         #  - node.hostname == manager-1
 

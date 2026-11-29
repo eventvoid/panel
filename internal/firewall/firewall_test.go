@@ -75,7 +75,7 @@ func TestRulesAreAChainThatEndsInDropAndAlwaysKeepsSSH(t *testing.T) {
 			t.Errorf("port %s is allowed in the spec but not in the rules", port)
 		}
 	}
-	// The swarm's ports are open to peers only: with no peer, nothing mentions them.
+	// With no peers, the rules omit the management and VXLAN ports (2377 and 4789).
 	for _, l := range r {
 		if strings.Contains(l, "2377") || strings.Contains(l, "4789") {
 			t.Errorf("a swarm port with no peer: %s", l)

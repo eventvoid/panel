@@ -1,5 +1,4 @@
-// Package web is the panel's HTTP face: the JSON API, the embedded SPA, the
-// module proxy and the webhook endpoint.
+// Package web serves the panel's JSON API, embedded SPA, and webhooks.
 package web
 
 import (

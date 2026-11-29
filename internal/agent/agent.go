@@ -1,6 +1,6 @@
-// Package agent collects container stats per node: a manager's socket only sees
-// its own containers, so the panel's binary also runs as a global agent service
-// (ADR 3) and the panel merges the answers.
+// Package agent serves container stats, network and volume operations, and
+// registry probes on each node. The panel runs it as a global service (ADR 3)
+// because each Docker socket exposes its own node's resources.
 package agent
 
 import (

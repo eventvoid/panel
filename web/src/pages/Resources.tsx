@@ -5,7 +5,7 @@ import { formatBytes, memoryUse } from "../format";
 import { Table } from "../components/Table";
 
 export function Resources() {
-  // Sampling CPU takes a second on the server, so this is polled slower than the lists.
+  // The server reads two samples per container to calculate CPU usage.
   const stats = useQuery({
     queryKey: ["stats"],
     queryFn: () => call(api.listStats()),

@@ -277,7 +277,7 @@ type apiFirewallPort struct {
 	Port  int    `json:"port"`
 	Proto string `json:"proto"`
 	Note  string `json:"note"`
-	// Fixed ports (SSH, 80, 443) cannot be removed.
+	// The built-in TCP entries for 80 and 443 cannot be removed.
 	Fixed bool `json:"fixed"`
 }
 

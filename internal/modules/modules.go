@@ -62,16 +62,15 @@ type Manifest struct {
 type Contribution struct {
 	Slot  string `json:"slot"`
 	Title string `json:"title"`
-	Path  string `json:"path"` // below /modules/<name>
+	Path  string `json:"path"` // on the module's HTTP service
 	// Role is the lowest role that may see this and reach its path.
 	Role string `json:"role,omitempty"`
 	// Match narrows a service.tab to services that carry all these labels.
 	Match map[string]string `json:"match,omitempty"`
 }
 
-// validate checks the manifest and drops what this core does not know. A
-// contribution is refused rather than guessed at: its role is a security
-// decision.
+// validate skips unknown slots for compatibility and rejects the whole manifest
+// if a contribution to a known slot is invalid.
 func (m *Manifest) validate() error {
 	switch {
 	case m.Contract == 0:
