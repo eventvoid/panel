@@ -132,6 +132,7 @@ func TestSchemasMatchResponseTypes(t *testing.T) {
 		"JoinRotate":            apiJoinRotate{},
 		"Release":               apiRelease{},
 		"Updates":               apiUpdates{},
+		"InstallSettings":       InstallSettings{},
 		"UpdateAttempt":         apiUpdateAttempt{},
 		"UpdateApply":           apiUpdateApply{},
 		"UpdateStarted":         apiUpdateStarted{},

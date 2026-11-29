@@ -156,7 +156,8 @@ export function Updates() {
               <pre><code>{backupCommand}</code></pre>
               <p className="muted">After a database migration, rolling back also requires restoring this copy.</p>
               <p>For installer-managed deployments, run the update on the Swarm manager.</p>
-              <pre><code>{installCommand(newest.tag)}</code></pre>
+              <pre><code>{installCommand(newest.tag, u.install)}</code></pre>
+              {!u.install.mode && <p className="muted">Installed by hand? Update the image in your stack file instead.</p>}
             </div>
           </details>
           <section className="settings-releases" aria-labelledby="settings-release-notes">
