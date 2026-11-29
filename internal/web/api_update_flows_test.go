@@ -200,7 +200,7 @@ func TestUpdateFlows(t *testing.T) {
 				}
 				checkUpdateFlowBackup(t, attempt.Backup, token, user)
 
-				events, err := db.RecentDeploys(len(tc.wantSteps) + 1)
+				events, err := db.RecentDeploys(len(tc.wantSteps)+1, 0)
 				if err != nil || len(events) != len(tc.wantSteps) || len(calls) != len(tc.wantSteps) {
 					t.Fatalf("Docker calls = %+v, deploy events = %+v, error = %v", calls, events, err)
 				}
@@ -252,7 +252,7 @@ func checkUpdateFlowBackup(t *testing.T, path, token string, want store.User) {
 	if user, err := db.UserByToken(token); err != nil || user != want {
 		t.Fatalf("backup user = %+v, %v, want %+v", user, err, want)
 	}
-	if events, err := db.RecentDeploys(1); err != nil || len(events) != 0 {
+	if events, err := db.RecentDeploys(1, 0); err != nil || len(events) != 0 {
 		t.Fatalf("backup deploy events = %+v, %v, want none", events, err)
 	}
 }

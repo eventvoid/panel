@@ -3,10 +3,12 @@ import { api, call, retryableQueryError } from "../api/client";
 import { RefreshWarning } from "../components/RefreshWarning";
 import { DeployTable } from "../components/DeployTable";
 
+const limit = 100;
+
 export function Deploys() {
   const deploys = useQuery({
     queryKey: ["deploys"],
-    queryFn: () => call(api.listDeploys({ limit: 100 })),
+    queryFn: () => call(api.listDeploys({ limit })),
     refetchInterval: 5000,
   });
 
@@ -19,7 +21,11 @@ export function Deploys() {
     <>
       <RefreshWarning error={deploys.error} />
       <h1>Deploys</h1>
-      <DeployTable deploys={deploys.data} />
+      <DeployTable
+        deploys={deploys.data}
+        limit={limit}
+        loadOlder={(before_id) => call(api.listDeploys({ limit, before_id }))}
+      />
     </>
   );
 }

@@ -298,7 +298,7 @@ at the registry when removing access.
 - **Traefik** — a form instead of hand-editing labels. The panel only writes
   labels; Traefik picks them up on its own.
 - **Webhooks** — `POST /hook/<secret>` from CI.
-- **Deploy history** — the one thing Swarm itself doesn't keep.
+- **Deploy history** — the one thing Swarm itself doesn't keep. Select **Load more** on the Deploys page or a service's Deploys tab to see older entries.
 - **Audit log** — admins can review the last 90 days of write requests under Settings.
 - **Secrets** — admins can create secrets, inspect service attachments, and
   preview rotation for standalone services. Edit the Compose file to change
