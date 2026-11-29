@@ -73,7 +73,7 @@ with a new secret. Keep the latest one and use it to call back.
   "name": "hello",
   "version": "0.1.0",
   "contributions": [
-    {"slot": "nav", "title": "Hello", "path": "/", "role": "viewer"}
+    {"slot": "nav", "title": "Hello", "path": "/", "role": "operator"}
   ],
   "permissions": ["service:read", "service:update"]
 }
@@ -302,9 +302,7 @@ when the image uses the approved host.
  "net_rx":123456,"net_tx":654321,"block_read":789,"block_write":456}
 ```
 
-`cpu` is percent of one core, the way `docker stats` reports it, so a busy
-4-core replica reads above 100. `mem` excludes page cache. `mem_limit` is 0 when
-the service sets no limit, and the node's total memory otherwise.
+`cpu` is percent of one core, the way `docker stats` reports it, so a busy 4-core replica reads above 100. `mem` excludes page cache. `mem_limit` is the memory limit Docker reports in bytes. For a container without a memory limit, Docker reports the node's total memory.
 
 `net_rx`/`net_tx` and `block_read`/`block_write` are cumulative bytes since the
 container started. Calculate a rate from two samples; a restarted container
