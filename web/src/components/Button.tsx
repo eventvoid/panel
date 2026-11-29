@@ -1,7 +1,7 @@
 import type { ButtonHTMLAttributes } from "react";
 import { Link, type LinkProps } from "react-router";
 
-export type Variant = "filled" | "tonal" | "outlined" | "text" | "danger" | "icon";
+type Variant = "filled" | "tonal" | "outlined" | "text" | "danger" | "icon";
 
 const cls = (variant: Variant) => `btn ${variant}`;
 

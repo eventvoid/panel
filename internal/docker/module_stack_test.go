@@ -69,6 +69,27 @@ func TestCatalogStackRejectsHostResources(t *testing.T) {
 	}
 }
 
+func TestCatalogComposeFragmentValidation(t *testing.T) {
+	for _, tt := range []struct{ name, compose, want string }{
+		{"no services", "services: {}", "module Compose files must contain one document with services"},
+		{"service name", "services: {bad/name: {}}", `invalid module service name "bad/name"`},
+		{"long service name", "services: {" + strings.Repeat("a", 33) + ": {}}", `invalid module service name "` + strings.Repeat("a", 33) + `"`},
+		{"internal secret", "services: {module: {}}\nsecrets: {token: {external: false}}", "catalog secret aliases must be declared external"},
+		{"config path", "services: {module: {}}\nconfigs: {settings: {file: /etc/settings}}", "catalog configs must use relative bundle file paths"},
+		{"volume alias", "services: {module: {}}\nvolumes: {bad/name: {}}", "invalid catalog volume alias"},
+		{"config target", "services: {module: {configs: [{source: settings, target: relative}]}}", "catalog config references require a source alias and an absolute target"},
+		{"secret target", "services: {module: {secrets: [{source: token, target: /absolute}]}}", "catalog secret references require a source alias and a target filename"},
+		{"bind mount", "services: {module: {volumes: [{type: bind, source: data, target: /data}]}}", "catalog volumes require type volume, a source alias and an absolute target"},
+		{"volume target", "services: {module: {volumes: [{type: volume, source: data, target: /}]}}", "catalog volumes require type volume, a source alias and an absolute target"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := catalogComposeFragment([]byte(tt.compose)); err == nil || err.Error() != tt.want {
+				t.Fatalf("got %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
 func TestRenderCatalogStack(t *testing.T) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Skip("Docker CLI is required for Compose merge")

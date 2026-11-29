@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { healthzVersion, installCommand } from "./updates";
+import { healthzVersion, installCommand, schemaIsNewer } from "./updates";
+
+describe("schemaIsNewer", () => {
+  it.each([
+    { schema_version: 15, binary_schema_version: 14, warn: true },
+    { schema_version: 14, binary_schema_version: 14, warn: false },
+    { schema_version: 13, binary_schema_version: 14, warn: false },
+  ])("warns $warn for database schema $schema_version and binary $binary_schema_version", ({ warn, ...status }) => {
+    expect(schemaIsNewer(status)).toBe(warn);
+  });
+});
 
 describe("installCommand", () => {
   it("passes the image tag, which has no leading v", () => {

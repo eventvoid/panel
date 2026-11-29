@@ -49,7 +49,7 @@ func TestOverviewShowsAnUnreachableNodeInsteadOfDroppingIt(t *testing.T) {
 func TestServiceDocumentCutsTheRangeAndHasChartsThatShareAnAxis(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
 	var h []sample
-	for i := range 30 { // 30 samples, 5 s apart: the last 150 s
+	for i := range 30 { // Span 145 seconds so the one-minute range has older samples to trim.
 		h = append(h, sample{T: now.Add(-time.Duration(29-i) * interval).Unix(), CPU: float64(i), Mem: 100, MemLimit: 1000})
 	}
 	d := serviceDoc("web", "1m", h, now)
@@ -82,7 +82,7 @@ func TestServiceDocumentEdges(t *testing.T) {
 	if d := serviceDoc("", "", nil, now); d.Blocks[0]["type"] != "banner" {
 		t.Errorf("no service asks for one: %+v", d.Blocks)
 	}
-	// With no history the charts say so, and an unknown range is five minutes.
+	// An empty history has no meters, and an unknown range defaults to five minutes.
 	d := serviceDoc("web", "forever", nil, now)
 	if d.Blocks[0]["value"] != "5m" {
 		t.Errorf("range: %+v", d.Blocks[0])

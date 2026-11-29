@@ -29,9 +29,7 @@ Let's Encrypt certificate and the panel behind it:
 curl -fsSL https://raw.githubusercontent.com/modularnost/panel/main/scripts/install.sh | sh
 ```
 
-It asks for the domain and for an email for Let's Encrypt; an empty email skips
-TLS and serves plain HTTP — for an internal network Let's Encrypt cannot reach.
-The admin password is printed once at the end.
+It asks for the domain and for an email for Let's Encrypt. For an internal network Let's Encrypt cannot reach, an empty email skips TLS and the installer warns that HTTP traffic is unencrypted. The admin password is printed once at the end.
 
 Run it as root.
 
@@ -52,7 +50,14 @@ and keys live in `/etc/modularnost`.
 | `EMAIL` | asked | Let's Encrypt account; empty means plain HTTP |
 | `PANEL_VERSION` | `latest` | image tag, see the table below |
 | `PANEL_IMAGE` | `ghcr.io/modularnost/panel:$PANEL_VERSION` | your own build |
+| `TRAEFIK_IMAGE` | `traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17` | Traefik image |
 | `PANEL_STACK` | `panel` | stack name |
+| `PANEL_INSTALL_MODE` | `standalone` | `existing-swarm` deploys to a running Swarm |
+| `PANEL_PORT` | `8080` | published HTTP port in `existing-swarm` mode |
+| `PANEL_CONFIG` | `/etc/modularnost` | directory for generated Compose and keys |
+| `PANEL_NETWORK` | `modularnost` | overlay network name in `standalone` mode |
+| `PANEL_INSTALL_LOG` | `/var/log/modularnost-install.log` | installer log path |
+| `PANEL_ADMIN_PASSWORD` | generated | initial admin password |
 | `ADVERTISE_ADDR` | detected | swarm address, if the host has several |
 | `FIREWALL` | `on` | `off` leaves the host's firewall as it was, see [Ports](#ports) |
 | `FIREWALL_ALLOW` | | more ports to keep reachable, `10050/tcp,53/udp`; read on the first install only, later use the Ports page |
@@ -64,6 +69,8 @@ and the swarm's own ports (2377, 7946, 4789 and ESP) answer only to the nodes of
 the cluster. A small service on every node, `firewall`, keeps one iptables chain
 of its own, `MODULARNOST`, in step with the panel; it holds `NET_ADMIN` and the
 host's network and nothing else, and listens on nothing.
+
+The **Nodes** page shows **IPv6 rules not applied** and the error when a node applies its IPv4 rules but fails to apply IPv6 rules.
 
 | Port | Open to | |
 | --- | --- | --- |
@@ -95,16 +102,16 @@ kernel's IPsec (`esp4`); some images switch it off, and the installer then creat
 the network plain and says so. Traffic between servers is then not encrypted: use a
 private network or WireGuard (`ADVERTISE_ADDR`) there.
 
-The rules live in the kernel: a stopped service leaves them in place, a reboot
-clears them until the service is back (some seconds), and `uninstall.sh` removes
-the chain on the node it runs on.
+The rules live in the kernel: a stopped service leaves them in place, a reboot clears them until the service is back (some seconds), and `uninstall.sh` removes the chains on the node it runs on.
 
 To remove it again — the swarm and other stacks are left alone:
 
 ```sh
-sudo sh scripts/uninstall.sh            # keeps the database and certificates
-sudo sh scripts/uninstall.sh --purge    # deletes them too
+sudo sh scripts/uninstall.sh
+sudo sh scripts/uninstall.sh --purge
 ```
+
+By default, uninstall keeps the database, any certificates, the configuration directory and the panel network. With `--purge`, it deletes the database, any certificates and the configuration directory (including the key for saved registry credentials), and removes the panel network.
 
 ### Existing Swarm
 
@@ -145,13 +152,7 @@ hostname targeting container port `8080`. Keep the panel and agents on their
 shared stack network. Set `PANEL_AGENT_SERVICE` to `<stack-name>_agent` if
 the stack is named anything other than `panel`.
 
-On a cluster with multiple managers, pin the panel to the manager that holds
-its SQLite volume. To update a stack managed outside the panel, change the
-image tag for the panel and agents in that stack's Compose and redeploy it.
-Back up the database volume first. **Settings → Updates** changes the
-running services and can rewrite the installer-managed Compose when
-`PANEL_STACK_FILE` is mounted. It cannot rewrite the Compose stored in
-Portainer.
+On a cluster with multiple managers, pin the panel to the manager that holds its SQLite volume to prevent Swarm from starting it on another manager, where it can open an empty database, create a new admin, and show no deploy history. To update a stack managed outside the panel, change the image tag for the panel and agents in that stack's Compose and redeploy it. Back up the database volume first. **Settings → Updates** changes the running services and can rewrite the installer-managed Compose when `PANEL_STACK_FILE` is mounted. It cannot rewrite the Compose stored in Portainer.
 
 Expand a version under **Release notes** to read its formatted changelog.
 Expand **Manual update** for a SQLite backup command and the installer command.
@@ -164,9 +165,7 @@ whole panel stack on the same version, including the agents and firewall.
 For installer-managed stacks, re-run the installer with the current settings.
 Mixed versions cannot authenticate to each other during the rollout.
 
-**Updates** shows the latest self-update, its Swarm rollout status and the
-path of the pre-update database copy. If Swarm rolls the service back,
-check whether the database needs restoring before retrying.
+**Updates** shows the latest self-update, its Swarm rollout status and the path of the pre-update database copy. If Swarm rolls the service back, check whether the database needs restoring before retrying. A rollback leaves the database as it is, and the Updates page warns when the database schema is newer than the running panel supports.
 
 The panel checks the release image in the registry before starting an update.
 When the panel and agents use the same image repository, both use the same
@@ -221,26 +220,24 @@ still permits Docker API calls. Keep the socket private.
 | Variable | Default | |
 | --- | --- | --- |
 | `PANEL_ADDR` | `:8080` | |
-| `PANEL_DB` | `modularnost.db` | SQLite file |
+| `PANEL_DB` | `/data/modularnost.db` in the image, `modularnost.db` when run from source | SQLite file |
 | `PANEL_ADMIN_USER` | `admin` | first start only |
 | `PANEL_ADMIN_PASSWORD` | generated | first start only |
 | `PANEL_MODULE_SECRET` | new on every start | signs module and agent tokens; pin it if you run agents |
 | `PANEL_AGENT_SERVICE` | unset | agent service name, e.g. `panel_agent`; unset means single-node |
 | `PANEL_AGENT_PORT` | `8080` | port the agents listen on |
-| `PANEL_MODE` | unset | `agent` runs this binary as a node agent instead of the panel |
+| `PANEL_MODE` | unset (panel) | `agent` reports node stats, `firewall` applies node firewall rules, `firewall-clear` removes those rules and exits |
+| `PANEL_NODE` | Docker node name for the agent, OS hostname for the firewall | node name reported to the panel |
+| `PANEL_CORE_URL` | unset | panel URL required in `firewall` mode |
+| `PANEL_FIREWALL_SSH` | unset | comma-separated SSH ports to keep open in addition to `22` |
+| `PANEL_FIREWALL_KEEP` | unset | initial allowed ports, e.g. `10050/tcp,53/udp` |
+| `PANEL_NETWORK` | detected | overrides the default network for modules |
 | `PANEL_UPDATE_CHECK` | on | `off` stops the panel from asking GitHub for new releases |
 | `PANEL_STACK_FILE` | unset | the installer's compose file, mounted into the panel: an update from the panel retags its image lines |
 | `PANEL_REGISTRY_KEY_FILE` | unset | path to a file with a 32-byte hex key for saved private registry tokens |
 | `PANEL_TRUSTED_PROXIES` | unset | addresses or CIDR ranges of the proxies in front of the panel, comma separated; see below |
 
-Sign-in attempts are slowed down per client address and per user name: after five
-wrong passwords the wait doubles, up to a minute, and the answer is `429` with
-`Retry-After`. Behind a proxy the panel sees the proxy's address for every
-client, so it reads the client from `X-Forwarded-For` only when the request
-comes from an address in `PANEL_TRUSTED_PROXIES`; the installer sets it to its
-own network. For HTTPS terminated by a proxy, configure the same setting so
-the panel uses `X-Forwarded-Proto: https` to set secure session cookies.
-Do not put a range there that clients can reach the panel from.
+Sign-in attempts are slowed down per client address and per user name: after five wrong passwords the wait doubles, up to a minute, and the answer is `429` with `Retry-After`. Behind a proxy the panel sees the proxy's address for every client, so it reads the client from `X-Forwarded-For` only when the request comes from an address in `PANEL_TRUSTED_PROXIES`; the installer sets it to its own network. For HTTPS terminated by a proxy, configure the same setting so the panel recognizes `X-Forwarded-Proto: https`. Over HTTPS, the panel sets secure session cookies and sends a one-year HSTS policy with its web UI responses. The policy applies only to the panel's hostname. Do not put a range there that clients can reach the panel from.
 
 Expired sessions and API tokens are cleaned up at startup and every six hours.
 
@@ -299,21 +296,19 @@ at the registry when removing access.
 - **Stacks** — deploy, edit and redeploy saved Compose files. Browse services
   in existing stacks and see the last deployment recorded by the panel and
   the latest Swarm service update.
-- **Logs** — SSE stream, filter by replica, pause. Lines from different
-  replicas are tagged with their slot: `[1]`, `[2]`.
+- **Logs** — SSE stream, filter by replica, pause. Lines from different replicas are tagged with their slot: `[1]`, `[2]`. Lines longer than 1 MiB end with `[line truncated]` and the stream continues with the next line.
 - **Traefik** — a form instead of hand-editing labels. The panel only writes
   labels; Traefik picks them up on its own.
 - **Webhooks** — `POST /hook/<secret>` from CI.
-- **Deploy history** — the panel stores its deployment records in SQLite. Select **Load more** on the Deploys page or a service's Deploys tab to see older entries.
+- **Deploy history** — the one thing Swarm itself doesn't keep. Select **Load more** on the Deploys page or a service's Deploys tab to see older entries.
+- **Audit log** — admins can review the last 90 days of write requests under Settings.
 - **Secrets** — admins can create secrets, inspect service attachments, and
   preview rotation for standalone services. Edit the Compose file to change
   a stack's secret references.
 - **Configs** — admins can inspect and download config contents, create
   replacement versions and update standalone service references. Update
   Compose to change a stack's config references.
-- **Resources** — current CPU and memory of every replica, cluster-wide and per
-  service. Current numbers only: history, graphs and alerts belong in Grafana or
-  in a module.
+- **Resources** — current CPU and memory of every replica, cluster-wide and per service. Current numbers only: history, graphs and alerts belong in Grafana or in a module. The panel warns when some nodes did not report.
 - **Roles and tokens** — see below.
 
 SQLite holds panel-owned data such as Compose files, deploy history, users,
@@ -321,10 +316,7 @@ webhooks, firewall settings and encrypted registry credentials.
 
 ### Stack environment variables
 
-In the stack editor, enter one `NAME=value` per line and reference it in the
-Compose file with `${NAME}`. For example, set `IMAGE_TAG=1.28` and use
-`image: nginx:${IMAGE_TAG}`. To pass a value to a container, reference it in
-that service's `environment` section.
+In the stack editor, enter one `NAME=value` per line and reference it in the Compose file with `${NAME}`. For example, set `IMAGE_TAG=1.28` and use `image: nginx:${IMAGE_TAG}`. To pass a value to a container, reference it in that service's `environment` section. The panel exposes only stack variables and the Docker CLI's required settings to Compose interpolation.
 
 The panel treats everything after the first `=` as the literal value. Use
 `NAME=` for an empty value. Remove a line and deploy to remove that variable.
@@ -366,15 +358,15 @@ agent usage and choose limits for your cluster.
 
 | | viewer | operator | admin |
 | --- | --- | --- | --- |
-| services, logs, history | ✔ | ✔ | ✔ |
-| update a service, redeploy a stack | | ✔ | ✔ |
-| Traefik, webhooks, users, tokens | | | ✔ |
+| View stacks, services, logs, deploy history, stats, networks, and volumes | ✔ | ✔ | ✔ |
+| Redeploy services and stacks | | ✔ | ✔ |
+| Create, edit, or delete stacks and delete services | | | ✔ |
+| Access Nodes, Ports, Secrets, Configs, Registries, Updates, Traefik, webhooks, users, and tokens | | | ✔ |
+| Manage networks, volumes, and module installations | | | ✔ |
 
 Module access depends on each contribution's minimum role.
 
-CI tokens are created on the Users page and sent as
-`Authorization: Bearer <token>`. A token's role can only be weaker than its
-owner's, never stronger.
+CI tokens are created on the Users page and sent as `Authorization: Bearer <token>`. A token's role can be the same as its owner's or weaker.
 
 ## Webhook from CI
 
@@ -453,6 +445,10 @@ Docker API; [internal/store](internal/store) — SQLite and versioned migrations
 Project scope and design decisions live in
 [docs/architecture.md](docs/architecture.md); how to contribute is in
 [CONTRIBUTING.md](CONTRIBUTING.md).
+
+The [GitHub Releases page](https://github.com/modularnost/panel/releases) is the changelog.
+
+See [SECURITY.md](SECURITY.md) to report a vulnerability privately.
 
 ## License
 

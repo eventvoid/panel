@@ -14,6 +14,53 @@
         ],
         "type": "object"
       },
+      "AuditEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "actor_kind": {
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "client_ip": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "method": {
+            "type": "string"
+          },
+          "route": {
+            "type": "string"
+          },
+          "status": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "actor",
+          "actor_kind",
+          "method",
+          "route",
+          "target",
+          "status",
+          "client_ip"
+        ],
+        "type": "object"
+      },
       "Availability": {
         "additionalProperties": false,
         "properties": {
@@ -1221,7 +1268,8 @@
             "enum": [
               "applied",
               "failed",
-              "unknown"
+              "unknown",
+              "ipv6_failed"
             ],
             "type": "string"
           },
@@ -1229,6 +1277,10 @@
             "type": "string"
           },
           "id": {
+            "type": "string"
+          },
+          "ipv6_error": {
+            "description": "Why the IPv6 firewall rules could not be applied",
             "type": "string"
           },
           "leader": {
@@ -1922,7 +1974,7 @@
             "type": "number"
           },
           "error": {
-            "description": "Set on a row for a node that could not be reached",
+            "description": "A failure to read replica or node metrics, or to discover agents",
             "type": "string"
           },
           "mem": {
@@ -1951,6 +2003,10 @@
           },
           "node": {
             "type": "string"
+          },
+          "partial": {
+            "description": "Set on an error row when one or more nodes did not report",
+            "type": "boolean"
           },
           "service": {
             "type": "string"
@@ -2202,6 +2258,11 @@
       "Updates": {
         "additionalProperties": false,
         "properties": {
+          "binary_schema_version": {
+            "description": "The latest schema version supported by this panel",
+            "format": "int64",
+            "type": "integer"
+          },
           "checked_at": {
             "description": "The last successful check; absent before the first one",
             "format": "date-time",
@@ -2232,6 +2293,11 @@
             },
             "type": "array"
           },
+          "schema_version": {
+            "description": "The database schema version at startup",
+            "format": "int64",
+            "type": "integer"
+          },
           "stack_file": {
             "description": "True when the panel can keep its stack file in step with an update",
             "type": "boolean"
@@ -2242,7 +2308,9 @@
           "release_build",
           "enabled",
           "stack_file",
-          "releases"
+          "releases",
+          "schema_version",
+          "binary_schema_version"
         ],
         "type": "object"
       },
@@ -2456,10 +2524,12 @@
     },
     "securitySchemes": {
       "bearer": {
+        "description": "Send `Authorization: Bearer \u003ctoken\u003e` with an API token created on the Users page or through `POST /api/v1/tokens`.",
         "scheme": "bearer",
         "type": "http"
       },
       "cookie": {
+        "description": "Send the session cookie set by `POST /api/v1/auth/login`.",
         "in": "cookie",
         "name": "panel_session",
         "type": "apiKey"
@@ -2467,13 +2537,88 @@
     }
   },
   "info": {
+    "description": "The modularnost API manages Docker Swarm stacks, services, and cluster resources under `/api/v1`. Errors use a JSON problem response with a machine-readable `error.code` field. Roles from lowest to highest are `viewer`, `operator`, and `admin`.",
     "title": "modularnost",
     "version": "v1"
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/audit": {
+      "get": {
+        "description": "Requires the admin role.",
+        "operationId": "list-audit-events",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 100,
+              "format": "int64",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only events with an ID lower than this value",
+            "explode": false,
+            "in": "query",
+            "name": "before_id",
+            "schema": {
+              "description": "Only events with an ID lower than this value",
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AuditEvent"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Audit events, newest first"
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
+        "description": "No sign-in required.",
         "operationId": "login",
         "requestBody": {
           "content": {
@@ -2519,6 +2664,7 @@
     },
     "/api/v1/auth/logout": {
       "post": {
+        "description": "No sign-in required.",
         "operationId": "logout",
         "responses": {
           "204": {
@@ -2547,6 +2693,7 @@
     },
     "/api/v1/configs": {
       "get": {
+        "description": "Requires the admin role.",
         "operationId": "list-configs",
         "responses": {
           "200": {
@@ -2584,6 +2731,7 @@
         "summary": "List configs and service attachments"
       },
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "create-config",
         "requestBody": {
           "content": {
@@ -2630,6 +2778,7 @@
     },
     "/api/v1/configs/{id}": {
       "delete": {
+        "description": "Requires the admin role.",
         "operationId": "remove-config",
         "parameters": [
           {
@@ -2668,6 +2817,7 @@
         "summary": "Remove an unused config"
       },
       "get": {
+        "description": "Requires the admin role.",
         "operationId": "inspect-config",
         "parameters": [
           {
@@ -2715,6 +2865,7 @@
     },
     "/api/v1/deploys": {
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "list-deploys",
         "parameters": [
           {
@@ -2780,6 +2931,7 @@
     },
     "/api/v1/firewall/peers": {
       "delete": {
+        "description": "Requires the admin role.",
         "operationId": "revoke-firewall-peer",
         "parameters": [
           {
@@ -2818,6 +2970,7 @@
         "summary": "Close the swarm's ports to a server again"
       },
       "get": {
+        "description": "Requires the admin role.",
         "operationId": "list-firewall-peers",
         "responses": {
           "200": {
@@ -2855,6 +3008,7 @@
         "summary": "Servers allowed to join that are not in the swarm yet"
       },
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "allow-firewall-peer",
         "requestBody": {
           "content": {
@@ -2901,6 +3055,7 @@
     },
     "/api/v1/firewall/ports": {
       "delete": {
+        "description": "Requires the admin role.",
         "operationId": "close-firewall-port",
         "parameters": [
           {
@@ -2953,6 +3108,7 @@
         "summary": "Close a port again"
       },
       "get": {
+        "description": "Requires the admin role.",
         "operationId": "list-firewall-ports",
         "responses": {
           "200": {
@@ -2987,6 +3143,7 @@
         "summary": "Ports open to everyone, and the ports services publish"
       },
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "allow-firewall-port",
         "requestBody": {
           "content": {
@@ -3033,6 +3190,7 @@
     },
     "/api/v1/me": {
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "get-me",
         "responses": {
           "200": {
@@ -3069,6 +3227,7 @@
     },
     "/api/v1/module-catalog": {
       "get": {
+        "description": "Requires the admin role.",
         "operationId": "get-module-catalog",
         "responses": {
           "200": {
@@ -3105,6 +3264,7 @@
     },
     "/api/v1/module-catalog/refresh": {
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "refresh-module-catalog",
         "responses": {
           "200": {
@@ -3141,6 +3301,7 @@
     },
     "/api/v1/module-catalog/{id}/builder": {
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "install-managed-builder",
         "parameters": [
           {
@@ -3198,6 +3359,7 @@
     },
     "/api/v1/module-catalog/{id}/install": {
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "install-catalog-module",
         "parameters": [
           {
@@ -3255,6 +3417,7 @@
     },
     "/api/v1/module-catalog/{id}/preflight": {
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "preflight-catalog-module",
         "parameters": [
           {
@@ -3312,6 +3475,7 @@
     },
     "/api/v1/module-catalog/{id}/registry": {
       "put": {
+        "description": "Requires the admin role.",
         "operationId": "provision-module-registry",
         "parameters": [
           {
@@ -3362,6 +3526,7 @@
     },
     "/api/v1/module-catalog/{id}/registry/verify": {
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "verify-module-registry",
         "parameters": [
           {
@@ -3412,6 +3577,7 @@
     },
     "/api/v1/modules": {
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "list-modules",
         "responses": {
           "200": {
@@ -3449,6 +3615,7 @@
         "summary": "Installed modules with their manifests"
       },
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "install-module",
         "requestBody": {
           "content": {
@@ -3495,6 +3662,7 @@
     },
     "/api/v1/modules/{name}": {
       "delete": {
+        "description": "Requires the admin role.",
         "operationId": "uninstall-module",
         "parameters": [
           {
@@ -3534,6 +3702,7 @@
     },
     "/api/v1/modules/{name}/action": {
       "post": {
+        "description": "Requires the viewer role.\n\nThe module can require a higher role for the page or action.",
         "operationId": "run-module-action",
         "parameters": [
           {
@@ -3590,6 +3759,7 @@
     },
     "/api/v1/modules/{name}/events": {
       "get": {
+        "description": "Requires the viewer role.\n\nThe module can require a higher role for the page.",
         "operationId": "stream-module-page",
         "parameters": [
           {
@@ -3705,6 +3875,7 @@
     },
     "/api/v1/modules/{name}/page": {
       "get": {
+        "description": "Requires the viewer role.\n\nThe module can require a higher role for the page.",
         "operationId": "get-module-page",
         "parameters": [
           {
@@ -3779,6 +3950,7 @@
     },
     "/api/v1/network-nodes": {
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "list-node-networks",
         "responses": {
           "200": {
@@ -3818,6 +3990,7 @@
     },
     "/api/v1/network-nodes/{node}/networks": {
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "create-node-network",
         "parameters": [
           {
@@ -3875,6 +4048,7 @@
     },
     "/api/v1/network-nodes/{node}/networks/{id}": {
       "delete": {
+        "description": "Requires the admin role.",
         "operationId": "remove-node-network",
         "parameters": [
           {
@@ -3922,6 +4096,7 @@
         "summary": "Remove an unused local network on a node"
       },
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "get-node-network",
         "parameters": [
           {
@@ -3978,6 +4153,7 @@
     },
     "/api/v1/networks": {
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "list-networks",
         "responses": {
           "200": {
@@ -4015,6 +4191,7 @@
         "summary": "Networks visible to the Swarm manager"
       },
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "create-network",
         "requestBody": {
           "content": {
@@ -4061,6 +4238,7 @@
     },
     "/api/v1/networks/{id}": {
       "delete": {
+        "description": "Requires the admin role.",
         "operationId": "remove-network",
         "parameters": [
           {
@@ -4098,6 +4276,7 @@
         "summary": "Remove an unused overlay network"
       },
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "get-network",
         "parameters": [
           {
@@ -4144,6 +4323,7 @@
     },
     "/api/v1/nodes": {
       "get": {
+        "description": "Requires the admin role.",
         "operationId": "list-nodes",
         "responses": {
           "200": {
@@ -4183,6 +4363,7 @@
     },
     "/api/v1/nodes/join": {
       "get": {
+        "description": "Requires the admin role.",
         "operationId": "get-join",
         "parameters": [
           {
@@ -4234,6 +4415,7 @@
     },
     "/api/v1/nodes/join/rotate": {
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "rotate-join-token",
         "requestBody": {
           "content": {
@@ -4280,6 +4462,7 @@
     },
     "/api/v1/nodes/{id}/availability": {
       "put": {
+        "description": "Requires the admin role.",
         "operationId": "set-node-availability",
         "parameters": [
           {
@@ -4336,6 +4519,7 @@
     },
     "/api/v1/nodes/{node}/volumes": {
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "list-node-volumes",
         "parameters": [
           {
@@ -4387,6 +4571,7 @@
     },
     "/api/v1/nodes/{node}/volumes/{name}": {
       "delete": {
+        "description": "Requires the admin role.",
         "operationId": "remove-node-volume",
         "parameters": [
           {
@@ -4436,6 +4621,7 @@
         "summary": "Delete an unused local volume"
       },
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "get-node-volume",
         "parameters": [
           {
@@ -4492,6 +4678,7 @@
         "summary": "Inspect a local volume and its service attachments"
       },
       "put": {
+        "description": "Requires the admin role.",
         "operationId": "create-node-volume",
         "parameters": [
           {
@@ -4550,6 +4737,7 @@
     },
     "/api/v1/registries": {
       "get": {
+        "description": "Requires the admin role.",
         "operationId": "list-registries",
         "responses": {
           "200": {
@@ -4586,6 +4774,7 @@
     },
     "/api/v1/registries/{host}": {
       "delete": {
+        "description": "Requires the admin role.",
         "operationId": "delete-registry",
         "parameters": [
           {
@@ -4623,6 +4812,7 @@
         "summary": "Remove saved registry credentials from the panel"
       },
       "put": {
+        "description": "Requires the admin role.",
         "operationId": "save-registry",
         "parameters": [
           {
@@ -4673,6 +4863,7 @@
     },
     "/api/v1/secrets": {
       "get": {
+        "description": "Requires the admin role.",
         "operationId": "list-secrets",
         "responses": {
           "200": {
@@ -4710,6 +4901,7 @@
         "summary": "List secret metadata and service attachments"
       },
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "create-secret",
         "requestBody": {
           "content": {
@@ -4756,6 +4948,7 @@
     },
     "/api/v1/secrets/{id}": {
       "delete": {
+        "description": "Requires the admin role.",
         "operationId": "remove-secret",
         "parameters": [
           {
@@ -4796,6 +4989,7 @@
     },
     "/api/v1/services": {
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "list-services",
         "responses": {
           "200": {
@@ -4835,6 +5029,7 @@
     },
     "/api/v1/services/{id}": {
       "delete": {
+        "description": "Requires the admin role.",
         "operationId": "delete-service",
         "parameters": [
           {
@@ -4872,6 +5067,7 @@
         "summary": "Remove a service"
       },
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "get-service",
         "parameters": [
           {
@@ -4918,6 +5114,7 @@
     },
     "/api/v1/services/{id}/configs": {
       "put": {
+        "description": "Requires the admin role.",
         "operationId": "set-service-config",
         "parameters": [
           {
@@ -4967,6 +5164,7 @@
     },
     "/api/v1/services/{id}/deploys": {
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "list-service-deploys",
         "parameters": [
           {
@@ -5040,6 +5238,7 @@
     },
     "/api/v1/services/{id}/logs": {
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "stream-service-logs",
         "parameters": [
           {
@@ -5168,6 +5367,7 @@
     },
     "/api/v1/services/{id}/networks": {
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "get-service-networks",
         "parameters": [
           {
@@ -5212,6 +5412,7 @@
         "summary": "Network attachments for a Swarm service"
       },
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "change-service-networks",
         "parameters": [
           {
@@ -5268,6 +5469,7 @@
     },
     "/api/v1/services/{id}/redeploy": {
       "post": {
+        "description": "Requires the operator role.",
         "operationId": "redeploy-service",
         "parameters": [
           {
@@ -5314,6 +5516,7 @@
     },
     "/api/v1/services/{id}/secrets": {
       "put": {
+        "description": "Requires the admin role.",
         "operationId": "set-service-secret",
         "parameters": [
           {
@@ -5363,6 +5566,7 @@
     },
     "/api/v1/services/{id}/tasks": {
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "list-service-tasks",
         "parameters": [
           {
@@ -5412,6 +5616,7 @@
     },
     "/api/v1/services/{id}/traefik": {
       "get": {
+        "description": "Requires the admin role.",
         "operationId": "get-service-traefik",
         "parameters": [
           {
@@ -5456,6 +5661,7 @@
         "summary": "The Traefik routing the service's labels describe"
       },
       "put": {
+        "description": "Requires the admin role.",
         "operationId": "set-service-traefik",
         "parameters": [
           {
@@ -5512,6 +5718,7 @@
     },
     "/api/v1/services/{id}/volumes": {
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "list-service-volumes",
         "parameters": [
           {
@@ -5559,6 +5766,7 @@
         "summary": "List volumes mounted by a service"
       },
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "attach-service-volume",
         "parameters": [
           {
@@ -5608,6 +5816,7 @@
     },
     "/api/v1/services/{id}/webhooks": {
       "get": {
+        "description": "Requires the admin role.",
         "operationId": "list-service-webhooks",
         "parameters": [
           {
@@ -5657,6 +5866,7 @@
     },
     "/api/v1/stacks": {
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "list-stacks",
         "responses": {
           "200": {
@@ -5696,6 +5906,7 @@
     },
     "/api/v1/stacks/{name}": {
       "delete": {
+        "description": "Requires the admin role.",
         "operationId": "delete-stack",
         "parameters": [
           {
@@ -5733,6 +5944,7 @@
         "summary": "Remove every service of the stack and forget its compose file"
       },
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "get-stack",
         "parameters": [
           {
@@ -5777,6 +5989,7 @@
         "summary": "One stack with its services"
       },
       "put": {
+        "description": "Requires the admin role.",
         "operationId": "deploy-stack",
         "parameters": [
           {
@@ -5833,6 +6046,7 @@
     },
     "/api/v1/stacks/{name}/redeploy": {
       "post": {
+        "description": "Requires the operator role.",
         "operationId": "redeploy-stack",
         "parameters": [
           {
@@ -5879,6 +6093,7 @@
     },
     "/api/v1/stats": {
       "get": {
+        "description": "Requires the viewer role.",
         "operationId": "list-stats",
         "parameters": [
           {
@@ -5930,6 +6145,7 @@
     },
     "/api/v1/tokens": {
       "get": {
+        "description": "Requires the admin role.",
         "operationId": "list-tokens",
         "responses": {
           "200": {
@@ -5967,6 +6183,7 @@
         "summary": "API tokens, without their values"
       },
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "create-token",
         "requestBody": {
           "content": {
@@ -6013,6 +6230,7 @@
     },
     "/api/v1/tokens/{id}": {
       "delete": {
+        "description": "Requires the admin role.",
         "operationId": "delete-token",
         "parameters": [
           {
@@ -6053,6 +6271,7 @@
     },
     "/api/v1/updates": {
       "get": {
+        "description": "Requires the admin role.",
         "operationId": "get-updates",
         "responses": {
           "200": {
@@ -6089,6 +6308,7 @@
     },
     "/api/v1/updates/apply": {
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "apply-update",
         "requestBody": {
           "content": {
@@ -6135,6 +6355,7 @@
     },
     "/api/v1/updates/check": {
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "check-updates",
         "responses": {
           "200": {
@@ -6171,6 +6392,7 @@
     },
     "/api/v1/updates/rollback": {
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "rollback-update",
         "responses": {
           "202": {
@@ -6207,6 +6429,7 @@
     },
     "/api/v1/users": {
       "get": {
+        "description": "Requires the admin role.",
         "operationId": "list-users",
         "responses": {
           "200": {
@@ -6244,6 +6467,7 @@
         "summary": "All users"
       },
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "create-user",
         "requestBody": {
           "content": {
@@ -6290,6 +6514,7 @@
     },
     "/api/v1/users/{id}": {
       "delete": {
+        "description": "Requires the admin role.",
         "operationId": "delete-user",
         "parameters": [
           {
@@ -6328,6 +6553,7 @@
         "summary": "Delete a user and their tokens"
       },
       "patch": {
+        "description": "Requires the admin role.",
         "operationId": "update-user",
         "parameters": [
           {
@@ -6385,6 +6611,7 @@
     },
     "/api/v1/webhooks": {
       "get": {
+        "description": "Requires the admin role.",
         "operationId": "list-webhooks",
         "responses": {
           "200": {
@@ -6422,6 +6649,7 @@
         "summary": "All webhooks"
       },
       "post": {
+        "description": "Requires the admin role.",
         "operationId": "create-webhook",
         "requestBody": {
           "content": {
@@ -6475,6 +6703,7 @@
     },
     "/api/v1/webhooks/{id}": {
       "delete": {
+        "description": "Requires the admin role.",
         "operationId": "delete-webhook",
         "parameters": [
           {
