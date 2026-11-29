@@ -119,7 +119,10 @@ func (s *Server) serviceRegistryAuth(image string, labels map[string]string) (st
 	}
 	host := labels[registryLabel]
 	if stack := labels["com.docker.stack.namespace"]; stack != "" {
-		stored, _ := s.DB.Stack(stack)
+		stored, _, err := s.DB.Stack(stack)
+		if err != nil {
+			return "", err
+		}
 		host = stored.RegistryHost
 	}
 	return s.encodeRegistryAuth(host, image)

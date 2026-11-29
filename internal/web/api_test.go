@@ -9,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -567,6 +568,59 @@ func TestAPIStackDeployValidatesBeforeDocker(t *testing.T) {
 		if status, body := send(t, c, "PUT", base+tc.path, "application/json", tc.body); status != 422 {
 			t.Errorf("%s: %d %v", name, status, body)
 		}
+	}
+}
+
+func TestAPIStackActionsAbortOnStackReadError(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "deployed")
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\n: > \"$DEPLOY_MARKER\"\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("DEPLOY_MARKER", marker)
+	db, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	admin, err := db.CreateUser("admin", "admin-password", store.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := db.CreateToken(admin.ID, "test-admin", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DROP TABLE stacks"); err != nil {
+		t.Fatal(err)
+	}
+	handler := (&Server{DB: db}).Routes()
+
+	for _, tc := range []struct{ name, method, path, body string }{
+		{"deploy", http.MethodPut, "/api/v1/stacks/shop", `{"compose":"services: {}"}`},
+		{"redeploy", http.MethodPost, "/api/v1/stacks/shop/redeploy", `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			var body map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusInternalServerError || errorCode(body) != "internal" {
+				t.Errorf("response: %d %v", rec.Code, body)
+			}
+			if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("expected no Docker CLI invocation, marker stat: %v", err)
+			}
+			if events, err := db.RecentDeploys(10); err != nil || len(events) != 0 {
+				t.Errorf("expected no deploy history: %v %+v", err, events)
+			}
+		})
 	}
 }
 

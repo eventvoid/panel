@@ -8,6 +8,7 @@ import (
 	"database/sql/driver"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -229,10 +230,10 @@ type DeployEvent struct {
 
 // StartDeploy writes a pending row and returns the function that finishes it.
 func (d *DB) StartDeploy(e DeployEvent) (finish func(oldDigest, newDigest string, err error), id int64) {
-	res, dbErr := d.Exec(`INSERT INTO deploy_events (service_name, stack_name, trigger_source, status, triggered_by)
-		VALUES (?,?,?, 'pending', ?)`, e.ServiceName, e.StackName, e.Source, e.TriggeredBy)
-	if dbErr == nil {
-		id, _ = res.LastInsertId()
+	if err := d.QueryRow(`INSERT INTO deploy_events (service_name, stack_name, trigger_source, status, triggered_by)
+		VALUES (?,?,?, 'pending', ?) RETURNING id`, e.ServiceName, e.StackName, e.Source, e.TriggeredBy).Scan(&id); err != nil {
+		log.Printf("insert deploy event for stack %q, service %q: %v", e.StackName, e.ServiceName, err)
+		return func(string, string, error) {}, 0
 	}
 	return func(oldDigest, newDigest string, err error) {
 		status, msg := "success", ""
@@ -356,11 +357,17 @@ func (d *DB) SaveStack(s Stack) error {
 }
 
 // Stack returns the stored compose file, if the stack was deployed from the panel.
-func (d *DB) Stack(name string) (Stack, bool) {
+func (d *DB) Stack(name string) (Stack, bool, error) {
 	var s Stack
 	err := d.QueryRow(`SELECT name, compose, environment, updated_by, updated_at, registry_host FROM stacks WHERE name=?`,
 		name).Scan(&s.Name, &s.Compose, &s.Environment, &s.UpdatedBy, &s.UpdatedAt, &s.RegistryHost)
-	return s, err == nil
+	if errors.Is(err, sql.ErrNoRows) {
+		return Stack{}, false, nil
+	}
+	if err != nil {
+		return Stack{}, false, fmt.Errorf("read stack %q: %w", name, err)
+	}
+	return s, true, nil
 }
 
 func (d *DB) StackNames(ctx context.Context) (map[string]bool, error) {
