@@ -32,6 +32,12 @@ var Version = "dev"
 
 const hookRoute = "/hook/{token}"
 
+const deployTimeout = 5 * time.Minute
+
+func deployContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), deployTimeout)
+}
+
 type Server struct {
 	Docker             *docker.Client
 	Metrics            agentClient
@@ -278,14 +284,16 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		ServiceName: hook.ServiceName, StackName: hook.StackName,
 		Source: "webhook", TriggeredBy: actor,
 	})
+	deployCtx, cancel := deployContext(r.Context())
+	defer cancel()
 
 	var d docker.Deploy
 	if hook.ActionType == "stack_redeploy" {
 		var done []docker.Deploy
-		done, err = s.Docker.RedeployStack(r.Context(), hook.StackName, s.serviceRegistryAuth)
+		done, err = s.Docker.RedeployStack(deployCtx, hook.StackName, s.serviceRegistryAuth)
 		logWarnings(done...)
 	} else {
-		d, err = s.Docker.ForceUpdate(r.Context(), hook.ServiceName, s.serviceRegistryAuth)
+		d, err = s.Docker.ForceUpdate(deployCtx, hook.ServiceName, s.serviceRegistryAuth)
 		logWarnings(d)
 	}
 	finish(d.OldDigest, d.NewDigest, err)

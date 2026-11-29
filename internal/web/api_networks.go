@@ -192,7 +192,9 @@ func (s *Server) changeServiceNetworks(ctx context.Context, in *struct {
 	}
 	me, _ := ctx.Value(ctxKey{}).(store.User)
 	finish, _ := s.DB.StartDeploy(store.DeployEvent{StackName: state.Stack, Source: "api", TriggeredBy: me.Username})
-	_, err = s.Docker.DeployStack(ctx, stored.Name, compose, values, auth)
+	deployCtx, cancel := deployContext(ctx)
+	defer cancel()
+	_, err = s.Docker.DeployStack(deployCtx, stored.Name, compose, values, auth)
 	finish("", "", err)
 	if err != nil {
 		return nil, backendProblem(http.StatusBadGateway, "deploy_failed", err)

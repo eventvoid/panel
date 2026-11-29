@@ -119,7 +119,9 @@ func (s *Server) deployManagedBuilder(ctx context.Context, in *managedBuilderIns
 	if err != nil {
 		return "", backendProblem(http.StatusBadGateway, "module_bundle_unavailable", err)
 	}
-	worker, err := s.Docker.ProvisionBuildKit(ctx, bundle, plan.BuildNetwork, workerNode, workerVolume)
+	deployCtx, cancel := deployContext(ctx)
+	defer cancel()
+	worker, err := s.Docker.ProvisionBuildKit(deployCtx, bundle, plan.BuildNetwork, workerNode, workerVolume)
 	if err != nil {
 		if errdefs.IsInvalidArgument(err) {
 			return "", problem(http.StatusUnprocessableEntity, "invalid_input", err.Error())
@@ -137,17 +139,17 @@ func (s *Server) deployManagedBuilder(ctx context.Context, in *managedBuilderIns
 			s.rollbackManagedBuilder(ctx, name, attempt, serviceID, worker)
 		}
 	}()
-	probe, err := s.Docker.SeedBuilderProbe(ctx, plan.Endpoint)
+	probe, err := s.Docker.SeedBuilderProbe(deployCtx, plan.Endpoint)
 	if err != nil {
 		return "", backendProblem(http.StatusBadGateway, "registry_probe_failed", err)
 	}
-	if _, err := s.verifyManagedRegistry(ctx, &managedRegistryVerify{ID: in.ID, Body: ManagedRegistryVerifyBody{
+	if _, err := s.verifyManagedRegistry(deployCtx, &managedRegistryVerify{ID: in.ID, Body: ManagedRegistryVerifyBody{
 		ManagedRegistryPlan: in.Body.ManagedRegistryPlan, Worker: in.Body.Worker, ProbeImage: probe,
 		Username: in.Body.Username, Token: in.Body.Token,
 	}}); err != nil {
 		return "", err
 	}
-	serviceID, err = s.Docker.CreateService(ctx, docker.NewService{
+	serviceID, err = s.Docker.CreateService(deployCtx, docker.NewService{
 		Name: name, Image: entry.Install.Image, NodeID: dataNode, Networks: []string{self.Network, plan.BuildNetwork}, Secrets: refs,
 		Env:    []string{"PANEL_CORE_URL=http://" + net.JoinHostPort(self.Service, corePort(s.Addr)), "REGISTRY_PULL=" + plan.Endpoint},
 		Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: data, Target: "/data"}},
@@ -160,7 +162,7 @@ func (s *Server) deployManagedBuilder(ctx context.Context, in *managedBuilderIns
 	if err != nil {
 		return "", backendProblem(http.StatusBadGateway, "builder_install_failed", err)
 	}
-	return s.waitForManagedBuilder(ctx, entry.ID, stack)
+	return s.waitForManagedBuilder(deployCtx, entry.ID, stack)
 }
 
 func (s *Server) waitForManagedBuilder(ctx context.Context, id, stack string) (string, error) {

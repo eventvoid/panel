@@ -85,7 +85,9 @@ func (s *Server) apiUpdateService(w http.ResponseWriter, r *http.Request, m modu
 		ServiceName: sv.Name, StackName: sv.Stack,
 		Source: "module", TriggeredBy: "module:" + m.Name,
 	})
-	d, err := s.Docker.ForceUpdate(r.Context(), sv.ID, nil)
+	deployCtx, cancel := deployContext(r.Context())
+	defer cancel()
+	d, err := s.Docker.ForceUpdate(deployCtx, sv.ID, nil)
 	finish(d.OldDigest, d.NewDigest, err)
 	logWarnings(d)
 	if err != nil {
@@ -159,7 +161,9 @@ func (s *Server) apiCreateService(w http.ResponseWriter, r *http.Request, m modu
 	finish, _ := s.DB.StartDeploy(store.DeployEvent{
 		ServiceName: in.Name, Source: "module", TriggeredBy: "module:" + m.Name,
 	})
-	_, err = s.Docker.CreateService(r.Context(), docker.NewService{
+	deployCtx, cancel := deployContext(r.Context())
+	defer cancel()
+	_, err = s.Docker.CreateService(deployCtx, docker.NewService{
 		Name: in.Name, Image: image, Replicas: in.Replicas,
 		Env: in.Env, Networks: []string{self.Network}, Labels: labels, RegistryAuth: auth,
 	})
@@ -197,7 +201,9 @@ func (s *Server) apiSetServiceImage(w http.ResponseWriter, r *http.Request, m mo
 		ServiceName: sv.Name, StackName: sv.Stack,
 		Source: "module", TriggeredBy: "module:" + m.Name,
 	})
-	d, err := s.Docker.RollOut(r.Context(), sv.ID, in.Tag, func(image string, labels map[string]string) (string, error) {
+	deployCtx, cancel := deployContext(r.Context())
+	defer cancel()
+	d, err := s.Docker.RollOut(deployCtx, sv.ID, in.Tag, func(image string, labels map[string]string) (string, error) {
 		if labels[labelOwner] != m.Name {
 			return "", errors.New("service ownership changed")
 		}
@@ -322,7 +328,9 @@ func (s *Server) deployModule(ctx context.Context, m moduleInstall, registryHost
 			spec.Mounts = []mount.Mount{{Type: mount.TypeVolume, Source: source, Target: volume.MountPath}}
 		}
 	}
-	_, err = s.Docker.CreateService(ctx, spec)
+	deployCtx, cancel := deployContext(ctx)
+	defer cancel()
+	_, err = s.Docker.CreateService(deployCtx, spec)
 	if err != nil {
 		return "", err
 	}

@@ -140,13 +140,15 @@ func (s *Server) registerManagedRegistry(api huma.API, admin huma.Middlewares) {
 		if node != plan.Node {
 			return nil, problem(http.StatusConflict, "registry_node_unavailable", "The original registry storage node is unavailable from this panel")
 		}
-		if err := s.Docker.EnsureBuilderSecrets(ctx, in.Body.Secrets); err != nil {
+		deployCtx, cancel := deployContext(ctx)
+		defer cancel()
+		if err := s.Docker.EnsureBuilderSecrets(deployCtx, in.Body.Secrets); err != nil {
 			if errdefs.IsInvalidArgument(err) || errdefs.IsConflict(err) {
 				return nil, problem(http.StatusUnprocessableEntity, "builder_secret_conflict", err.Error())
 			}
 			return nil, problem(http.StatusBadGateway, "docker_error", "Docker could not provision the Builder secrets")
 		}
-		if err := s.Docker.ProvisionManagedRegistry(ctx, entry.Install.Image, plan); err != nil {
+		if err := s.Docker.ProvisionManagedRegistry(deployCtx, entry.Install.Image, plan); err != nil {
 			if errdefs.IsConflict(err) {
 				return nil, problem(http.StatusConflict, "registry_conflict", "A conflicting registry service or storage volume exists")
 			}

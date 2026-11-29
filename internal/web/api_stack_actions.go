@@ -97,7 +97,9 @@ func (s *Server) registerStackActions(api huma.API) {
 		stored.UpdatedBy = me.Username
 		finish, _ := s.DB.StartDeploy(store.DeployEvent{
 			StackName: in.Name, Source: "api", TriggeredBy: me.Username})
-		out, err := s.Docker.DeployStack(ctx, stored.Name, stored.Compose, values, auth)
+		deployCtx, cancel := deployContext(ctx)
+		defer cancel()
+		out, err := s.Docker.DeployStack(deployCtx, stored.Name, stored.Compose, values, auth)
 		finish("", "", err)
 		if err != nil {
 			return nil, backendProblem(http.StatusBadGateway, "deploy_failed", err)
@@ -123,6 +125,8 @@ func (s *Server) registerStackActions(api huma.API) {
 		me, _ := ctx.Value(ctxKey{}).(store.User)
 		finish, _ := s.DB.StartDeploy(store.DeployEvent{
 			StackName: in.Name, Source: "api", TriggeredBy: me.Username})
+		deployCtx, cancel := deployContext(ctx)
+		defer cancel()
 
 		var out string
 		if ok {
@@ -132,12 +136,12 @@ func (s *Server) registerStackActions(api huma.API) {
 				var values map[string]string
 				values, err = docker.ParseStackEnvironment(st.Environment)
 				if err == nil {
-					out, err = s.Docker.DeployStack(ctx, in.Name, st.Compose, values, auth)
+					out, err = s.Docker.DeployStack(deployCtx, in.Name, st.Compose, values, auth)
 				}
 			}
 		} else {
 			var done []docker.Deploy
-			done, err = s.Docker.RedeployStack(ctx, in.Name, s.serviceRegistryAuth)
+			done, err = s.Docker.RedeployStack(deployCtx, in.Name, s.serviceRegistryAuth)
 			logWarnings(done...)
 		}
 		finish("", "", err)

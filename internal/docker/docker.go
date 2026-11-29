@@ -358,7 +358,8 @@ func (c *Client) SetLabels(ctx context.Context, nameOrID string, labels map[stri
 	return err
 }
 
-// RedeployStack force-updates every service in a stack.
+// RedeployStack attempts every service in a stack even if individual updates
+// fail. Its caller controls cancellation and the deadline.
 func (c *Client) RedeployStack(ctx context.Context, stack string, auth RegistryAuth) ([]Deploy, error) {
 	list, err := c.stackServices(ctx, stack)
 	if err != nil {
@@ -367,7 +368,6 @@ func (c *Client) RedeployStack(ctx context.Context, stack string, auth RegistryA
 	if len(list) == 0 {
 		return nil, fmt.Errorf("stack %q not found", stack)
 	}
-	// Keep going on failure so the stack is not left half-redeployed.
 	var done []Deploy
 	var errs []error
 	for _, s := range list {
