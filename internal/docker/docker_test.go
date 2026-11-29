@@ -1,19 +1,26 @@
 package docker
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
+	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/swarm"
+	"github.com/moby/moby/client"
 )
 
 func TestServiceRejectsMalformedIdentifiersBeforeInspect(t *testing.T) {
@@ -210,6 +217,106 @@ func TestWithSlot(t *testing.T) {
 	if got := withSlot("plain line", nil); got != "plain line" {
 		t.Fatalf("passthrough: %q", got)
 	}
+}
+
+func TestLogsTruncatesLongLines(t *testing.T) {
+	const limit = 1 << 20
+	prefix := strings.Repeat("x", limit)
+	for _, tc := range []struct {
+		name, suffix, wantSuffix string
+	}{
+		{"2 MiB", strings.Repeat("y", limit) + "\n", " [line truncated]"},
+		{"exact limit with CRLF", "\r\n", ""},
+		{"one byte over with CRLF", "y\r\n", " [line truncated]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stream bytes.Buffer
+			writeLogFrame(&stream, stdcopy.Stdout, "first\n")
+			writeLogFrame(&stream, stdcopy.Stderr, prefix+tc.suffix)
+			writeLogFrame(&stream, stdcopy.Stdout, "last\n")
+			c := logTestClient(t, &stream)
+			events, err := c.Logs(t.Context(), "service", "task", 3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, want := range []string{"first", prefix + tc.wantSuffix, "last"} {
+				got, ok := <-events
+				if !ok {
+					t.Fatalf("stream closed before line %d", i+1)
+				}
+				if got.Err != nil || got.Text != want {
+					t.Errorf("line %d differs from expected text (got %d bytes, want %d, error: %v)", i+1, len(got.Text), len(want), got.Err)
+				}
+			}
+			if _, ok := <-events; ok {
+				t.Error("stream sent an extra event")
+			}
+		})
+	}
+}
+
+func TestLogsReadFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		readErr error
+		report  bool
+	}{
+		{"read failure", io.ErrUnexpectedEOF, true},
+		{"EOF", io.EOF, false},
+		{"closed pipe", io.ErrClosedPipe, false},
+		{"closed connection", net.ErrClosed, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stream bytes.Buffer
+			writeLogFrame(&stream, stdcopy.Stdout, "first\r\nlast")
+			c := logTestClient(t, io.MultiReader(&stream, iotest.ErrReader(tc.readErr)))
+			events, err := c.Logs(t.Context(), "service", "task", 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"first", "last"} {
+				if got, ok := <-events; !ok || got.Text != want || got.Err != nil {
+					t.Fatalf("event = %+v, open = %t, want line %q", got, ok, want)
+				}
+			}
+			if tc.report {
+				if got, ok := <-events; !ok || !errors.Is(got.Err, tc.readErr) {
+					t.Fatalf("event = %+v, open = %t, want error %v", got, ok, tc.readErr)
+				}
+			}
+			if got, ok := <-events; ok {
+				t.Errorf("unexpected event after stream ended: %+v", got)
+			}
+		})
+	}
+}
+
+func writeLogFrame(stream *bytes.Buffer, kind stdcopy.StdType, line string) {
+	header := [8]byte{byte(kind)}
+	binary.BigEndian.PutUint32(header[4:], uint32(len(line)))
+	stream.Write(header[:])
+	stream.WriteString(line)
+}
+
+type logTestTransport func(*http.Request) (*http.Response, error)
+
+func (f logTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func logTestClient(t *testing.T, body io.Reader) *Client {
+	t.Helper()
+	transport := logTestTransport(func(r *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(r.URL.Path, "/tasks/task/logs") {
+			t.Errorf("unexpected Docker request: %s", r.URL.Path)
+			return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
+	})
+	api, err := client.New(client.WithAPIVersion(client.MaxAPIVersion), client.WithHTTPClient(&http.Client{Transport: transport}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { api.Close() })
+	return &Client{api: api}
 }
 
 func TestParsePortsAndNames(t *testing.T) {
