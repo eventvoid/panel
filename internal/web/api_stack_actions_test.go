@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -36,21 +37,19 @@ func TestStackRedeploySurvivesRequestCancellation(t *testing.T) {
 	started := filepath.Join(dir, "started")
 	release := filepath.Join(dir, "release")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("PANEL_TEST_DEPLOY_STARTED", started)
-	t.Setenv("PANEL_TEST_DEPLOY_RELEASE", release)
-	const cli = `#!/bin/sh
+	cli := fmt.Sprintf(`#!/bin/sh
 set -eu
 [ "$1" = stack ] && [ "$2" = deploy ] || exit 2
 /bin/cat >/dev/null
-: > "$PANEL_TEST_DEPLOY_STARTED"
+: > '%s'
 attempt=0
 while [ "$attempt" -lt 100 ]; do
-    [ ! -f "$PANEL_TEST_DEPLOY_RELEASE" ] || exit 0
+    [ ! -f '%s' ] || exit 0
     /bin/sleep 0.05
     attempt=$((attempt + 1))
 done
 exit 1
-`
+`, started, release)
 	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(cli), 0o700); err != nil {
 		t.Fatal(err)
 	}
