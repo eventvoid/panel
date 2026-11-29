@@ -73,6 +73,8 @@ internal API with a token — the core remains the single point that holds Docke
 API access. That limits the damage a buggy or dishonest third-party module can
 do.
 
+**Permission approval (decided 2026-11-29).** A module installed outside the catalog can use only permissions both declared in its current manifest and approved by an administrator. The panel stores approvals in SQLite by lower-case module name because they belong to the panel. Discovery grants no permissions automatically, including after an upgrade. Catalog modules use the approvals pinned to their service labels.
+
 A module may be implemented in any language as long as it honours the HTTP
 contract. The core being written in Go does not constrain that.
 
@@ -282,6 +284,39 @@ Status: proposed.
 `internal/web` has 37 non-test Go files. It contains HTTP handlers as well as orchestration. [catalog_stack.go](../internal/web/catalog_stack.go) prepares and installs catalog stacks and waits for readiness. [api_managed_builder.go](../internal/web/api_managed_builder.go) registers the HTTP endpoint and coordinates BuildKit provisioning, a registry pull check and Builder deployment.
 
 One option is a service layer package between the HTTP transport and the Docker adapter to hold the deployment workflows.
+
+### 12. WireGuard between nodes when IPsec is unavailable
+
+Status: proposed, needs the maintainer's decision.
+
+Date: 2026-11-29
+
+**Context.** Docker's `modularnost` overlay uses `--opt encrypted` with IPsec. Some images disable `esp4` with `install esp4 /bin/false`, including Debian 13 cloud images reported in #94. An encrypted overlay silently drops traffic between nodes on these hosts. A plain overlay works and carries traffic in the clear.
+
+**Already in place.** The [installer](../scripts/install.sh) tries `modprobe esp4` and checks `/proc/modules` if it fails. When `esp4` is unavailable, it creates a missing overlay without `--opt encrypted`, sets `NET_PLAIN`, and warns at the end. It reuses an existing overlay and warns if it is encrypted on a host without `esp4`. The [firewall](../internal/firewall/firewall.go) limits UDP 4789 to Swarm peers and servers temporarily allowed to join, as documented in [Ports](../README.md#ports).
+
+**Decision outline.**
+
+- **Installer.** Choose one transport per cluster. On a new install, try `esp4` first and create the encrypted overlay if it works. Otherwise probe kernel WireGuard, bring up `wg0` on the first manager before `docker swarm init`, and create a plain overlay carried by the tunnel. Refuse to create the cluster if neither works and tell the operator which kernel support is missing. Joining nodes must support the cluster's chosen transport.
+- **Panel.** Assign unique tunnel addresses from `10.99.0.0/16`. A new SQLite migration adds `wireguard_peers` with `tunnel_ip` (primary key), `public_key` (unique), `endpoint_ip` (underlay address), `node_id` (unique, `NULL` until joined), and `expires_at` (for pending peers). The panel imports the first manager's public key and addresses from installer bootstrap data and distributes the peer list.
+- **Firewall service.** The existing host-network service with `NET_ADMIN` maintains `wg0` and its peers with `ip` and `wg set`. In `MODULARNOST` it allows UDP 51820 only from registered peers' underlay addresses, including pending enrollments. On each WireGuard node, use its `wg0` address for both `--advertise-addr` and `--data-path-addr` on `docker swarm init` or `docker swarm join`. Allow Swarm's inter-node ports only over `wg0` and block them on the underlay in both directions.
+
+**Joining a server.** Today an admin enters the server's address in **Nodes → Add a server**, which [opens the Swarm ports temporarily](../internal/web/api_firewall.go) and gives the admin a role-specific Docker join command. In WireGuard mode, the same approval would allow UDP 51820 and issue a short-lived, single-use enrollment token scoped to that address and role. The Nodes page would show a script that installs `wireguard-tools`, checks kernel support, generates a key pair locally and submits the public key to the panel over HTTPS with the token. It fetches the assigned tunnel IP, peers' public keys and endpoints, and the manager's tunnel address and role-specific Swarm join token. The script brings up `wg0`, waits for a handshake and manager reachability through it, then joins. The panel binds the pending peer to the Swarm node once it appears at its assigned tunnel address. Revocation or expiry removes peers that have yet to join.
+
+**Keys.** Each node generates and keeps its private key in root-only storage. The panel receives only public keys because a node secret should stay out of the panel database and its backups. Rotate one node at a time by generating a replacement locally and having the panel replace the public key at the same tunnel address. Expect a brief interruption while peers apply the change. When removing a node, revoke its key and any pending enrollment, remove it from peers' WireGuard and firewall rules, then release its address. Delete the local key when decommissioning the host.
+
+**Existing clusters.** Changing the advertised address requires nodes to leave and rejoin over WireGuard. The first version would document a manual cutover in a maintenance window. Back up Swarm state and the panel database, stage the mesh, and drain and rejoin nodes with both address flags set. Keep a manager reachable on the mesh for joins and preserve manager quorum throughout, adding a temporary manager if needed. Recreate the overlay without `--opt encrypted` if it was encrypted and redeploy the attached stacks. A cluster that cannot preserve quorum needs a planned rebuild.
+
+**Failure.** If `wg0` goes down, inter-node traffic stops. Keep the underlay blocks in place even when the tunnel or panel is down. Restore the blocks and local WireGuard state at host boot before Docker starts, then let the firewall service reconcile with the panel. On **Nodes**, show WireGuard as up, degraded, down or unknown next to each node's firewall status. A missing or stale report is unknown.
+
+**Not chosen.** IPsec only leaves affected hosts unable to use an encrypted multi-node overlay. WireGuard everywhere adds setup on hosts where IPsec works. A userspace WireGuard sidecar per service leaves Swarm's own traffic outside the tunnel. Tailscale or Headscale adds a separate dependency and control plane.
+
+**Open questions for the maintainer.**
+
+- Should `10.99.0.0/16` be configurable at install time for hosts with overlapping routes?
+- Should the first version require a stable, mutually reachable UDP endpoint on every node, or support NAT and changing addresses?
+- What enrollment expiry and operator recovery flow should we use when a script stops after redeeming its token?
+- Should the first release support the documented cutover for existing clusters, or ship for new clusters first?
 
 ## Database (SQLite)
 

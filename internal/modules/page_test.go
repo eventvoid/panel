@@ -74,7 +74,7 @@ func TestFetchPageSendsTheViewerSigned(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := NewRegistry(nil, "secret")
+	r := NewRegistry(nil, "secret", nil)
 	m := Module{Name: "m", BaseURL: srv.URL}
 	d, err := r.FetchPage(context.Background(), m, "/service", url.Values{"service": {"shop"}, "range": {"6h"}}, Viewer{"ann", "viewer"})
 	if err != nil || len(d.Blocks) != 1 {
@@ -112,7 +112,7 @@ func TestFetchPageFailures(t *testing.T) {
 			w.WriteHeader(c.status)
 			w.Write([]byte(c.body))
 		}))
-		_, err := NewRegistry(nil, "s").FetchPage(context.Background(), Module{Name: "m", BaseURL: srv.URL}, "/", nil, Viewer{})
+		_, err := NewRegistry(nil, "s", nil).FetchPage(context.Background(), Module{Name: "m", BaseURL: srv.URL}, "/", nil, Viewer{})
 		srv.Close()
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want one containing %q", name, err, c.want)

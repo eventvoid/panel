@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -334,6 +335,78 @@ func TestAPIDeploys(t *testing.T) {
 	}
 }
 
+func TestAPIDeployCursor(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	viewer, err := db.CreateUser("ann", "viewer-password", store.RoleViewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := db.CreateToken(viewer.ID, "test-viewer", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, oldest := db.StartDeploy(store.DeployEvent{ServiceName: "web", StackName: "app", Source: "api"})
+	_, stack := db.StartDeploy(store.DeployEvent{StackName: "app", Source: "api"})
+	_, other := db.StartDeploy(store.DeployEvent{ServiceName: "worker", Source: "api"})
+	_, cursor := db.StartDeploy(store.DeployEvent{ServiceName: "web", StackName: "app", Source: "api"})
+	_, _ = db.StartDeploy(store.DeployEvent{ServiceName: "web", StackName: "app", Source: "api"})
+
+	check := func(t *testing.T, handler http.Handler, path string, want []int64) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path+"?limit=2&before_id="+strconv.FormatInt(cursor, 10), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+		}
+		var list []apiDeploy
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]int64, 0, len(list))
+		for _, deploy := range list {
+			ids = append(ids, deploy.ID)
+		}
+		if !slices.Equal(ids, want) {
+			t.Errorf("deploy IDs = %v, want %v", ids, want)
+		}
+	}
+	t.Run("all deploys", func(t *testing.T) {
+		check(t, (&Server{DB: db}).Routes(), "/api/v1/deploys", []int64{other, stack})
+	})
+	t.Run("service deploys", func(t *testing.T) {
+		daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/_ping":
+				w.Header().Set("API-Version", "1.51")
+			case "/v1.51/services/svc1":
+				_, _ = io.WriteString(w, `{"ID":"svc1","Spec":{"Name":"web","Labels":{"com.docker.stack.namespace":"app"},"TaskTemplate":{"ContainerSpec":{"Image":"alpine"}}}}`)
+			case "/v1.51/tasks":
+				_, _ = io.WriteString(w, `[]`)
+			default:
+				t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.Path)
+				http.NotFound(w, r)
+			}
+		}))
+		defer daemon.Close()
+		t.Setenv("DOCKER_HOST", daemon.URL)
+		t.Setenv("DOCKER_API_VERSION", "")
+		t.Setenv("DOCKER_TLS_VERIFY", "")
+		t.Setenv("DOCKER_CERT_PATH", "")
+		dk, err := docker.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer dk.Close()
+		check(t, (&Server{DB: db, Docker: dk}).Routes(), "/api/v1/services/svc1/deploys", []int64{stack, oldest})
+	})
+}
+
 func TestAPIClusterRoutesAreGated(t *testing.T) {
 	c, base := apiClient(t)
 	for _, path := range []string{"/api/v1/stats", "/api/v1/nodes", "/api/v1/nodes/join"} {
@@ -386,8 +459,8 @@ func TestStatsEndpointsKeepPartialMarker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := modules.NewRegistry(nil, "secret")
-	reg.Pin(modules.Module{Name: "m", Manifest: modules.Manifest{Permissions: []string{"stats:read"}}})
+	reg := modules.NewRegistry(nil, "secret", nil)
+	reg.Pin(modules.Module{Name: "m", Approved: []string{"stats:read"}, Manifest: modules.Manifest{Permissions: []string{"stats:read"}}})
 	const discoveryError = "agent discovery failed: DNS unavailable"
 	s := &Server{DB: db, Modules: reg, Metrics: statsAgentStub{stats: func(_ context.Context, service string) ([]docker.TaskStats, error) {
 		return []docker.TaskStats{
@@ -678,7 +751,7 @@ func TestAPIStackActionsAbortOnStackReadError(t *testing.T) {
 			if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("expected no Docker CLI invocation, marker stat: %v", err)
 			}
-			if events, err := db.RecentDeploys(10); err != nil || len(events) != 0 {
+			if events, err := db.RecentDeploys(10, 0); err != nil || len(events) != 0 {
 				t.Errorf("expected no deploy history: %v %+v", err, events)
 			}
 		})

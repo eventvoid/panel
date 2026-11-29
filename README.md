@@ -209,6 +209,9 @@ still permits Docker API calls. Keep the socket private.
 | `PANEL_FIREWALL_SSH` | unset | comma-separated SSH ports to keep open in addition to `22` |
 | `PANEL_FIREWALL_KEEP` | unset | initial allowed ports, e.g. `10050/tcp,53/udp` |
 | `PANEL_NETWORK` | detected | overrides the default network for modules |
+| `PANEL_INSTALL_MODE` | unset | installer mode for the manual update command |
+| `PANEL_PORT` | unset | published port for existing-Swarm installer updates |
+| `PANEL_CONFIG` | unset | custom host config directory for installer updates |
 | `PANEL_UPDATE_CHECK` | on | `off` stops the panel from asking GitHub for new releases |
 | `PANEL_STACK_FILE` | unset | the installer's compose file, mounted into the panel: an update from the panel retags its image lines |
 | `PANEL_REGISTRY_KEY_FILE` | unset | path to a file with a 32-byte hex key for saved private registry tokens |

@@ -306,7 +306,7 @@ resets its counters.
 
 `node` is the node the replica runs on. A node whose agent cannot be reached comes back as a single row with `err` set instead of numbers — render it, do not drop it, or a broken node looks like an idle one. On a single-node install without agents every row carries that node's own name. The optional `partial` field is `true` on error rows for failed agent discovery or unresponsive nodes.
 
-Successful module API responses with a body use JSON. `/internal/*` errors use the HTTP status code and a newline-terminated plain text message (`Content-Type: text/plain; charset=utf-8`). Use the status code to handle failures. `401` means a missing or invalid token or a module service missing from the cluster. `403` can mean a missing manifest permission or an attempt to change an image on a service the module did not create.
+Successful module API responses with a body use JSON. `/internal/*` errors use the HTTP status code and a newline-terminated plain text message (`Content-Type: text/plain; charset=utf-8`). Use the status code to handle failures. `401` means a missing or invalid token or a module service missing from the cluster. For an authenticated module, `403` can mean a required permission is absent from the manifest, awaits approval, or is refused because the module tried to change the image of a service it did not create.
 
 Add `?service=<name>` to `/internal/stats` when you only care about one
 service. The panel then samples that service alone instead of opening a stats
@@ -315,8 +315,7 @@ difference between a fast page and a slow one. Each call takes about a second
 either way: CPU percent needs two samples to produce a delta, so poll on a
 timer, do not block your page render on it.
 
-Ask for the minimum. The list is visible on the Modules page, and it's what a
-cluster admin will judge your module by before installing it.
+A module installed outside the catalog can use only permissions that its current manifest requests and an administrator has approved for its module name. Its pages and navigation are available while permissions are pending. On the Modules page, **Approve** saves the full set currently requested and **Revoke** clears the approval. Catalog modules use the permissions pinned at installation. Request only the permissions the module needs so administrators can assess them before installing it.
 
 ## Gotchas
 

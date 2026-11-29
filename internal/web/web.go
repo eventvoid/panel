@@ -54,6 +54,7 @@ type Server struct {
 	AgentService string
 	// StackFile is the compose file the installer wrote, when it is mounted here.
 	StackFile  string
+	Install    InstallSettings
 	updating   atomic.Bool
 	stackMu    sync.Mutex
 	moduleMu   sync.Mutex

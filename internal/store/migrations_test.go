@@ -92,7 +92,7 @@ func TestMigrationsPreserveExistingRows(t *testing.T) {
 	if got, err := db.WebhookByToken(webhookToken); err != nil || got != hook {
 		t.Errorf("webhook = %+v, %v, want %+v", got, err, hook)
 	}
-	if got, err := db.RecentDeploys(10); err != nil || !slices.Equal(got, []DeployEvent{deploy}) {
+	if got, err := db.RecentDeploys(10, 0); err != nil || !slices.Equal(got, []DeployEvent{deploy}) {
 		t.Errorf("deploy events = %+v, %v, want %+v", got, err, deploy)
 	}
 }
