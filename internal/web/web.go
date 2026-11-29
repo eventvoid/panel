@@ -108,7 +108,7 @@ func (s *Server) Routes() http.Handler {
 			http.Redirect(w, r, "/"+strings.TrimPrefix(r.URL.RequestURI(), "/app/"), http.StatusMovedPermanently)
 		})
 		// No method in the pattern: it would conflict with /api/v1/.
-		spa := spaHandler(dist)
+		spa := s.spaHandler(dist)
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				http.Error(w, "not found", http.StatusNotFound)
