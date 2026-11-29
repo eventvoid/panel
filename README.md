@@ -165,9 +165,7 @@ whole panel stack on the same version, including the agents and firewall.
 For installer-managed stacks, re-run the installer with the current settings.
 Mixed versions cannot authenticate to each other during the rollout.
 
-**Updates** shows the latest self-update, its Swarm rollout status and the
-path of the pre-update database copy. If Swarm rolls the service back,
-check whether the database needs restoring before retrying.
+**Updates** shows the latest self-update, its Swarm rollout status and the path of the pre-update database copy. If Swarm rolls the service back, check whether the database needs restoring before retrying. A rollback leaves the database as it is, and the Updates page warns when the database schema is newer than the running panel supports.
 
 The panel checks the release image in the registry before starting an update.
 When the panel and agents use the same image repository, both use the same

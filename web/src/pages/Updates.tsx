@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { call, api, retryableQueryError } from "../api/client";
 import { RefreshWarning } from "../components/RefreshWarning";
 import { formatTime } from "../format";
-import { backupCommand, installCommand, updateInProgress, useUpdates } from "../updates";
+import { backupCommand, installCommand, schemaIsNewer, updateInProgress, useUpdates } from "../updates";
 import { Button } from "../components/Button";
 import { useDialogs } from "../components/Dialogs";
 import { Chip } from "../components/Chip";
@@ -76,6 +76,9 @@ export function Updates() {
   return (
     <>
       <RefreshWarning error={updates.error} />
+      {schemaIsNewer(u) && (
+        <Banner tone="warning">The database was migrated by a newer version. Restore the pre-update backup or update again.</Banner>
+      )}
       <div className="settings-row">
         <div>
           <p className="settings-version">{u.current}</p>

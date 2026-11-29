@@ -10,6 +10,91 @@ import (
 	"time"
 )
 
+func TestOpenReportsNewerSchema(t *testing.T) {
+	path := t.TempDir() + "/panel.db"
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	files, err := migrations.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ahead := len(files) + 1
+	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", ahead)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if database, binary := db.SchemaVersions(); database != ahead || binary != len(files) {
+		t.Fatalf("schema versions = (%d, %d), want (%d, %d)", database, binary, ahead, len(files))
+	}
+}
+
+func TestOpenWaitsForMigrationWriteLock(t *testing.T) {
+	path := t.TempDir() + "/panel.db"
+	writer, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_txlock=immediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	tx, err := writer.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	opened := make(chan error, 1)
+	go func() {
+		db, err := Open(path)
+		if err == nil {
+			err = db.Close()
+		}
+		opened <- err
+	}()
+	select {
+	case err := <-opened:
+		t.Fatalf("Open returned before the write lock was released: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-opened; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConcurrentOpenOnNewDatabase(t *testing.T) {
+	for range 12 {
+		path := t.TempDir() + "/panel.db"
+		start := make(chan struct{})
+		opened := make(chan error, 2)
+		for range 2 {
+			go func() {
+				<-start
+				db, err := Open(path)
+				if err == nil {
+					err = db.Close()
+				}
+				opened <- err
+			}()
+		}
+		close(start)
+		for range 2 {
+			if err := <-opened; err != nil {
+				t.Error(err)
+			}
+		}
+	}
+}
+
 func TestFailedMigrationRollsBackSchema(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -22,7 +107,7 @@ func TestFailedMigrationRollsBackSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := migrate(db); err == nil || !strings.Contains(err.Error(), "0007_registries.sql") {
+	if err := (&DB{DB: db}).migrate(); err == nil || !strings.Contains(err.Error(), "0007_registries.sql") {
 		t.Fatalf("expected registry migration to fail on the duplicate column, got %v", err)
 	}
 

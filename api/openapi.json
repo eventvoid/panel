@@ -2258,6 +2258,11 @@
       "Updates": {
         "additionalProperties": false,
         "properties": {
+          "binary_schema_version": {
+            "description": "The latest schema version supported by this panel",
+            "format": "int64",
+            "type": "integer"
+          },
           "checked_at": {
             "description": "The last successful check; absent before the first one",
             "format": "date-time",
@@ -2288,6 +2293,11 @@
             },
             "type": "array"
           },
+          "schema_version": {
+            "description": "The database schema version at startup",
+            "format": "int64",
+            "type": "integer"
+          },
           "stack_file": {
             "description": "True when the panel can keep its stack file in step with an update",
             "type": "boolean"
@@ -2298,7 +2308,9 @@
           "release_build",
           "enabled",
           "stack_file",
-          "releases"
+          "releases",
+          "schema_version",
+          "binary_schema_version"
         ],
         "type": "object"
       },
