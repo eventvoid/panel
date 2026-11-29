@@ -5,8 +5,16 @@ on:
   pull_request:
     paths:
       - .github/workflows/swarm-smoke.yml
+      - internal/docker/**
+      - internal/web/web.go
+      - internal/web/api_registries.go
+      - internal/web/api_stack_actions.go
       - scripts/dev-cluster.sh
+      - scripts/install.sh
       - scripts/smoke-private-registry.sh
+      - Dockerfile
+      - go.mod
+      - go.sum
 
 permissions:
   contents: read

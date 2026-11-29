@@ -36,16 +36,24 @@ const manifest = `{
 }`
 
 func main() {
-	http.HandleFunc("/manifest", func(w http.ResponseWriter, r *http.Request) {
+	registerHandlers(http.DefaultServeMux)
+
+	addr := cmp(os.Getenv("ADDR"), ":8080")
+	log.Printf("hello-module listening on %s, core: %s", addr, core)
+	log.Fatal(http.ListenAndServe(addr, nil))
+}
+
+func registerHandlers(mux *http.ServeMux) {
+	mux.HandleFunc("/manifest", func(w http.ResponseWriter, r *http.Request) {
 		remember(r) // discovery carries the token, so this is where it arrives first
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, manifest)
 	})
-	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "ok")
 	})
 
-	http.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		remember(r)
 		names, err := services()
 		blocks := []any{map[string]any{"type": "heading", "level": 1, "text": "hello-module"}}
@@ -68,7 +76,7 @@ func main() {
 		json.NewEncoder(w).Encode(map[string]any{"ui": 1, "blocks": blocks})
 	})
 
-	http.HandleFunc("POST /action/redeploy", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /action/redeploy", func(w http.ResponseWriter, r *http.Request) {
 		remember(r)
 		var values map[string]string
 		if err := json.NewDecoder(r.Body).Decode(&values); err != nil || values["service"] == "" {
@@ -83,10 +91,6 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"message": "redeployed " + service})
 	})
-
-	addr := cmp(os.Getenv("ADDR"), ":8080")
-	log.Printf("hello-module listening on %s, core: %s", addr, core)
-	log.Fatal(http.ListenAndServe(addr, nil))
 }
 
 // remember stores the credentials the core arrived with; we answer with them.

@@ -24,7 +24,7 @@ func Retag(path, image string) (bool, error) {
 	lines := strings.Split(string(raw), "\n")
 	changed := false
 	for i, l := range lines {
-		// ponytail: an image line with a trailing comment or quotes is not matched, add when the installer writes one.
+		// Retag skips quoted image references and lines with trailing YAML comments.
 		m := imageLine.FindStringSubmatch(strings.TrimSuffix(l, "\r"))
 		if m == nil || m[2] == image || docker.ImageRepo(m[2]) != repo {
 			continue

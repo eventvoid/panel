@@ -18,10 +18,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -62,16 +64,15 @@ type Manifest struct {
 type Contribution struct {
 	Slot  string `json:"slot"`
 	Title string `json:"title"`
-	Path  string `json:"path"` // below /modules/<name>
+	Path  string `json:"path"` // on the module's HTTP service
 	// Role is the lowest role that may see this and reach its path.
 	Role string `json:"role,omitempty"`
 	// Match narrows a service.tab to services that carry all these labels.
 	Match map[string]string `json:"match,omitempty"`
 }
 
-// validate checks the manifest and drops what this core does not know. A
-// contribution is refused rather than guessed at: its role is a security
-// decision.
+// validate skips unknown slots for compatibility and rejects the whole manifest
+// if a contribution to a known slot is invalid.
 func (m *Manifest) validate() error {
 	switch {
 	case m.Contract == 0:
@@ -157,6 +158,7 @@ type Module struct {
 	Manifest     Manifest
 	State        string
 	Err          string // why it is not ready
+	LabelError   string
 	CatalogError string
 	serviceID    string
 	approval     *catalogApproval
@@ -196,6 +198,7 @@ type Registry struct {
 const ttl = 15 * time.Second
 const refreshGrace = 5 * time.Second
 const maxManifestRequests = 8
+const maxManifestBytes = 64 << 10
 
 type discoveryRefresh struct {
 	done       chan struct{}
@@ -293,6 +296,10 @@ func (r *Registry) discover(ctx context.Context) ([]Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	return r.discoverServices(ctx, svcs)
+}
+
+func (r *Registry) discoverServices(ctx context.Context, svcs []docker.Service) ([]Module, error) {
 	names := make(map[string]int)
 	for _, sv := range svcs {
 		if sv.Labels[LabelEnabled] == "true" {
@@ -322,10 +329,16 @@ func (r *Registry) discover(ctx context.Context) ([]Module, error) {
 			Name:         name,
 			Version:      sv.Labels[LabelVersion],
 			Service:      sv.Name,
-			BaseURL:      "http://" + sv.Name + ":" + port,
 			PullRegistry: sv.Labels[LabelPullRegistry],
 			serviceID:    sv.ID,
 		}
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil || port[0] == '0' {
+			m.LabelError = LabelPort + " must be a decimal port in the range 1–65535 without leading zeros"
+			m.State, m.Err = StateError, m.LabelError
+			mods = append(mods, m)
+			continue
+		}
+		m.BaseURL = "http://" + sv.Name + ":" + port
 		if names[strings.ToLower(name)] > 1 {
 			m.State, m.Err = StateError, "multiple services use this module name"
 			mods = append(mods, m)
@@ -394,8 +407,15 @@ func (r *Registry) fetchManifest(ctx context.Context, m *Module) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("/manifest returned %s", resp.Status)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&m.Manifest); err != nil {
-		return err
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes+1))
+	if err != nil {
+		return fmt.Errorf("read the manifest: %w", err)
+	}
+	if len(body) > maxManifestBytes {
+		return fmt.Errorf("the manifest is over %d bytes", maxManifestBytes)
+	}
+	if err := json.Unmarshal(body, &m.Manifest); err != nil {
+		return fmt.Errorf("the manifest is not valid: %w", err)
 	}
 	if err := m.Manifest.validate(); err != nil {
 		return err

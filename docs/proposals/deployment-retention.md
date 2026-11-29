@@ -1,3 +1,5 @@
+Status: proposed.
+
 # Deployment history retention proposal
 
 Keep completed deployment details for 90 days after `finished_at` in UTC.
