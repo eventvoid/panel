@@ -43,9 +43,34 @@ jobs:
       - run: bun run build
       - run: bun run test
 
+  image:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: panel:pr
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Scan PR image
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
+            aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            image --no-progress --image-src docker --platform linux/amd64 --scanners vuln \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 panel:pr
+
   publish:
-    # Pull requests only get built, never pushed: a fork must not be able to
-    # publish an image under our name.
+    # Pull requests are built and scanned by the image job and never pushed:
+    # a fork must not be able to publish an image under our name.
     if: github.event_name == 'push'
     needs: [test, web]
     runs-on: ubuntu-latest
