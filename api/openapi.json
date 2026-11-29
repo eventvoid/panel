@@ -2728,6 +2728,18 @@
               "minimum": 1,
               "type": "integer"
             }
+          },
+          {
+            "description": "Return deploys with IDs below this ID",
+            "explode": false,
+            "in": "query",
+            "name": "before_id",
+            "schema": {
+              "description": "Return deploys with IDs below this ID",
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -4973,6 +4985,18 @@
               "default": 50,
               "format": "int64",
               "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Return deploys with IDs below this ID",
+            "explode": false,
+            "in": "query",
+            "name": "before_id",
+            "schema": {
+              "description": "Return deploys with IDs below this ID",
+              "format": "int64",
               "minimum": 1,
               "type": "integer"
             }

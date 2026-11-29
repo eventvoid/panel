@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"modernc.org/sqlite"
@@ -248,8 +249,8 @@ func (d *DB) StartDeploy(e DeployEvent) (finish func(oldDigest, newDigest string
 	}, id
 }
 
-func (d *DB) RecentDeploys(limit int) ([]DeployEvent, error) {
-	return d.deploys("", nil, limit)
+func (d *DB) RecentDeploys(limit int, beforeID int64) ([]DeployEvent, error) {
+	return d.deploys(nil, nil, limit, beforeID)
 }
 
 type DeploymentTimes struct {
@@ -310,18 +311,26 @@ func (d *DB) LastServiceDeployment(ctx context.Context, service, stack string) (
 
 // DeploysFor returns the history of one service, including redeploys of the
 // whole stack it belongs to.
-func (d *DB) DeploysFor(service, stack string, limit int) ([]DeployEvent, error) {
-	return d.deploys(`WHERE service_name = ? OR (stack_name = ? AND stack_name != '')`,
-		[]any{service, stack}, limit)
+func (d *DB) DeploysFor(service, stack string, limit int, beforeID int64) ([]DeployEvent, error) {
+	return d.deploys([]string{`(service_name = ? OR (stack_name = ? AND stack_name != ''))`},
+		[]any{service, stack}, limit, beforeID)
 }
 
-func (d *DB) deploys(where string, args []any, limit int) ([]DeployEvent, error) {
+func (d *DB) deploys(filters []string, args []any, limit int, beforeID int64) ([]DeployEvent, error) {
+	if beforeID != 0 {
+		filters = append(filters, "id < ?")
+		args = append(args, beforeID)
+	}
+	var where string
+	if len(filters) > 0 {
+		where = "WHERE " + strings.Join(filters, " AND ")
+	}
 	rows, err := d.Query(`SELECT id, service_name, stack_name, trigger_source, old_image_digest,
 		new_image_digest, status, triggered_by, started_at, finished_at, error_message
-		FROM deploy_events `+where+` ORDER BY started_at DESC, id DESC LIMIT ?`,
+		FROM deploy_events `+where+` ORDER BY id DESC LIMIT ?`,
 		append(args, limit)...)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list deploy events: %w", err)
 	}
 	defer rows.Close()
 	var out []DeployEvent

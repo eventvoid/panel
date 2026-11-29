@@ -304,7 +304,7 @@ at the registry when removing access.
 - **Traefik** — a form instead of hand-editing labels. The panel only writes
   labels; Traefik picks them up on its own.
 - **Webhooks** — `POST /hook/<secret>` from CI.
-- **Deploy history** — the one thing Swarm itself doesn't keep.
+- **Deploy history** — the panel stores its deployment records in SQLite. Select **Load more** on the Deploys page or a service's Deploys tab to see older entries.
 - **Secrets** — admins can create secrets, inspect service attachments, and
   preview rotation for standalone services. Edit the Compose file to change
   a stack's secret references.
