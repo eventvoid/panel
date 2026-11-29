@@ -84,8 +84,8 @@ func TestModuleStatsHintsOnlyItsWatchedPagesOnRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer dk.Close()
-	reg := modules.NewRegistry(nil, "secret")
-	reg.Pin(modules.Module{Name: "m", Manifest: modules.Manifest{Permissions: []string{"stats:read"}}})
+	reg := modules.NewRegistry(nil, "secret", nil)
+	reg.Pin(modules.Module{Name: "m", Approved: []string{"stats:read"}, Manifest: modules.Manifest{Permissions: []string{"stats:read"}}})
 	s := &Server{Modules: reg, Metrics: agent.NewCollector("", "", "", dk)}
 	handler := s.Routes()
 	_, stopOther := s.Pages.Subscribe("other", "/other")
@@ -126,7 +126,7 @@ func newUIFixture(t *testing.T) *uiFixture {
 	}))
 	t.Cleanup(mod.Close)
 
-	f.reg = modules.NewRegistry(nil, "secret")
+	f.reg = modules.NewRegistry(nil, "secret", nil)
 	f.reg.Pin(modules.Module{Name: "m", BaseURL: mod.URL, Manifest: modules.Manifest{Contributions: []modules.Contribution{
 		{Slot: modules.SlotNav, Path: "/", Role: store.RoleViewer},
 		{Slot: modules.SlotServiceTab, Path: "/service", Role: store.RoleOperator},

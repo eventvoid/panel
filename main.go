@@ -155,7 +155,7 @@ func main() {
 	secret := env("PANEL_MODULE_SECRET", store.NewToken())
 
 	web.Version = version
-	registry := modules.NewRegistry(dk, secret)
+	registry := modules.NewRegistry(dk, secret, db)
 	// Gives modules their token without waiting for someone to open a page.
 	go registry.Refresh(ctx)
 

@@ -22,11 +22,15 @@ func TestCatalogApprovalBindsManifestAndToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reg := NewRegistry(nil, "test-secret")
+	reg := NewRegistry(nil, "test-secret", nil)
 	reg.Pin(module)
 	token := reg.moduleToken(module)
 	if _, ok := reg.Authenticate(t.Context(), module.Name, token); !ok {
 		t.Fatal("denied the installed service's token")
+	}
+	reg.Forget()
+	if _, ok := reg.Authenticate(t.Context(), module.Name, token); !ok {
+		t.Fatal("denied the installed service's token after cache invalidation")
 	}
 	if _, ok := reg.Authenticate(t.Context(), module.Name, reg.Token(module.Name)); ok {
 		t.Fatal("accepted a manual module token for a catalog module")

@@ -81,6 +81,8 @@ internal API with a token — the core remains the single point that holds Docke
 API access. That limits the damage a buggy or dishonest third-party module can
 do.
 
+**Permission approval (decided 2026-11-29).** A module installed outside the catalog can use only permissions both declared in its current manifest and approved by an administrator. The panel stores approvals in SQLite by lower-case module name because they belong to the panel. Discovery grants no permissions automatically, including after an upgrade. Catalog modules use the approvals pinned to their service labels.
+
 A module may be implemented in any language as long as it honours the HTTP
 contract. The core being written in Go does not constrain that.
 

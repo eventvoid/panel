@@ -397,8 +397,9 @@ A module answers `GET /manifest`:
  "permissions":["service:read","service:update"]}
 ```
 
-Modules call the core with the permissions declared in their manifests.
-They have no direct access to the Docker socket.
+Modules installed outside the catalog can use a permission only when their current manifest requests it and an administrator approves it on the Modules page. Modules have no direct access to the Docker socket.
+
+**After upgrading**, existing modules installed outside the catalog lose their permissions until an administrator approves them under **Modules → Installed**.
 
 Administrators can browse **Modules → Catalog**, then install a compatible
 module or open its installation guide. The catalog is fetched hourly from
