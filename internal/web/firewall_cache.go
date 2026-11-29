@@ -19,8 +19,9 @@ type firewallSpecCache struct {
 }
 
 type firewallSpecLoad struct {
-	done chan struct{}
-	err  error
+	done  chan struct{}
+	epoch uint64
+	err   error
 }
 
 func (c *firewallSpecCache) invalidate() {
@@ -38,35 +39,44 @@ func (c *firewallSpecCache) get(ctx context.Context, load func(context.Context) 
 			c.mu.Unlock()
 			return spec, nil
 		}
-		flight, epoch := c.pending, c.epoch
-		if flight != nil {
-			c.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return firewall.Spec{}, ctx.Err()
-			case <-flight.done:
-				if flight.err != nil {
-					return firewall.Spec{}, flight.err
-				}
-			}
-			continue
+		flight := c.pending
+		if flight == nil {
+			flight = &firewallSpecLoad{done: make(chan struct{}), epoch: c.epoch}
+			c.pending = flight
+			go c.refresh(ctx, flight, load)
 		}
-		flight = &firewallSpecLoad{done: make(chan struct{})}
-		c.pending = flight
 		c.mu.Unlock()
-		spec, expires, err := load(ctx)
+		select {
+		case <-ctx.Done():
+			return firewall.Spec{}, ctx.Err()
+		case <-flight.done:
+		}
 		c.mu.Lock()
-		current := epoch == c.epoch
-		if current && err == nil {
-			c.spec, c.expires = spec, expires
-		}
-		flight.err = err
-		c.pending = nil
-		close(flight.done)
+		current := flight.epoch == c.epoch
 		c.mu.Unlock()
-		if current {
-			return spec, err
+		if err := ctx.Err(); err != nil {
+			return firewall.Spec{}, err
+		}
+		if current && flight.err != nil {
+			return firewall.Spec{}, flight.err
 		}
 	}
 	return firewall.Spec{}, ctx.Err()
+}
+
+func (c *firewallSpecCache) refresh(ctx context.Context, flight *firewallSpecLoad, load func(context.Context) (firewall.Spec, time.Time, error)) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), firewall.CoreRequestTimeout)
+	defer cancel()
+	spec, expires, err := load(ctx)
+	if err == nil {
+		err = ctx.Err()
+	}
+	c.mu.Lock()
+	if flight.epoch == c.epoch && err == nil {
+		c.spec, c.expires = spec, expires
+	}
+	flight.err = err
+	c.pending = nil
+	close(flight.done)
+	c.mu.Unlock()
 }

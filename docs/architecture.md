@@ -55,15 +55,7 @@ panel — it is trusted and wrong.
 
 ### 3. Modules are separate Docker services, not Go plugins
 
-Do not use the Go `plugin` package (`.so`) — it binds fragilely to the compiler
-version, cannot be unloaded at runtime, and offers no fault isolation. A module
-is a separate service in the Swarm stack that marks itself with labels:
-
-```text
-panel.module=true
-panel.module.name=<name>
-panel.module.version=<semver>
-```
+Do not use the Go `plugin` package (`.so`) — it binds fragilely to the compiler version, cannot be unloaded at runtime, and offers no fault isolation. A module is a separate service in the Swarm stack that marks itself with [service labels](modules.md#service-labels).
 
 The core discovers modules by scanning services for those labels (the same
 discovery mechanism the panel's own functionality uses) and talks to a module
@@ -344,6 +336,21 @@ The store skips migrations when it opens a database whose schema version is newe
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the workflow, verification, coding
 rules and release steps.
+
+```sh
+go test ./...
+```
+
+The version shown in the UI and on `/healthz` is stamped at build time. A plain `go build` says `dev`.
+
+```sh
+go build -ldflags "-X main.version=$(git describe --tags --always)"
+docker build --build-arg VERSION=v1.2.3 -t modularnost:latest .
+```
+
+`GET /healthz` needs no authentication and answers `ok <version>` — that is what an uptime check or a load balancer should ask.
+
+[internal/docker](../internal/docker) handles Docker API access. [internal/store](../internal/store) holds SQLite access and versioned migrations. [internal/web](../internal/web) contains the HTTP handlers and the embedded UI entry point. [internal/modules](../internal/modules) handles module discovery.
 
 ## Interface text
 
