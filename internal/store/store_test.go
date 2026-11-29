@@ -201,6 +201,63 @@ func TestWebhookAndDeployRoundtrip(t *testing.T) {
 	}
 }
 
+func TestStartDeployFailedInsertLeavesHistoryUnchanged(t *testing.T) {
+	db, err := Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`INSERT INTO deploy_events (id, stack_name, trigger_source, status)
+		VALUES (0, 'existing', 'api', 'pending');
+		CREATE TRIGGER reject_deploy BEFORE INSERT ON deploy_events
+		BEGIN SELECT RAISE(ABORT, 'deploy insert failed'); END;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := db.RecentDeploys(10)
+	if err != nil || len(before) != 1 {
+		t.Fatalf("initial history: %v %+v", err, before)
+	}
+
+	finish, id := db.StartDeploy(DeployEvent{StackName: "shop", Source: "api"})
+	if id != 0 {
+		t.Errorf("failed insert returned event ID %d", id)
+	}
+	finish("", "sha256:new", nil)
+	after, err := db.RecentDeploys(10)
+	if err != nil || len(after) != 1 || after[0] != before[0] {
+		t.Fatalf("history changed from %+v to %+v, error %v", before, after, err)
+	}
+}
+
+func TestStackDistinguishesNotFoundFromReadError(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		closed  bool
+		wantErr bool
+	}{
+		{name: "missing"},
+		{name: "closed database", closed: true, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := Open(t.TempDir() + "/test.db")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if tc.closed {
+				if err := db.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stack, found, err := db.Stack("shop")
+			if stack != (Stack{}) || found || (err != nil) != tc.wantErr {
+				t.Fatalf("Stack returned %+v, found=%t, error=%v, want error=%t", stack, found, err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestPasswordHashing(t *testing.T) {
 	h, err := HashPassword("correct-password")
 	if err != nil {

@@ -179,7 +179,10 @@ func (s *Server) registerStacks(api huma.API, viewer huma.Middlewares) {
 				detail.Services = append(detail.Services, view)
 			}
 		}
-		stored, managed := s.DB.Stack(in.Name)
+		stored, managed, err := s.DB.Stack(in.Name)
+		if err != nil {
+			return nil, backendProblem(http.StatusInternalServerError, "internal", err)
+		}
 		if len(detail.Services) == 0 && !managed {
 			return nil, problem(http.StatusNotFound, "not_found", "no such stack")
 		}
