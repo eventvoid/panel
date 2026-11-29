@@ -311,9 +311,7 @@ at the registry when removing access.
 - **Configs** — admins can inspect and download config contents, create
   replacement versions and update standalone service references. Update
   Compose to change a stack's config references.
-- **Resources** — current CPU and memory of every replica, cluster-wide and per
-  service. Current numbers only: history, graphs and alerts belong in Grafana or
-  in a module.
+- **Resources** — current CPU and memory of every replica, cluster-wide and per service. Current numbers only: history, graphs and alerts belong in Grafana or in a module. The panel warns when some nodes did not report.
 - **Roles and tokens** — see below.
 
 SQLite holds panel-owned data such as Compose files, deploy history, users,

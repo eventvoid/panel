@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, call, retryableQueryError } from "../api/client";
+import { Banner } from "../components/Banner";
 import { RefreshWarning } from "../components/RefreshWarning";
 import { formatBytes, memoryUse } from "../format";
 import { Table } from "../components/Table";
@@ -21,6 +22,9 @@ export function Resources() {
     <>
       <RefreshWarning error={stats.error} />
       <h1>Resources</h1>
+      {stats.data.some((row) => row.partial) && (
+        <Banner tone="warning">Some nodes did not report; numbers cover only part of the cluster.</Banner>
+      )}
       {stats.data.length === 0 ? (
         <p>Nothing is running.</p>
       ) : (

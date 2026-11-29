@@ -1922,7 +1922,7 @@
             "type": "number"
           },
           "error": {
-            "description": "Set on a row for a node that could not be reached",
+            "description": "A failure to read replica or node metrics, or to discover agents",
             "type": "string"
           },
           "mem": {
@@ -1951,6 +1951,10 @@
           },
           "node": {
             "type": "string"
+          },
+          "partial": {
+            "description": "Set on an error row when one or more nodes did not report",
+            "type": "boolean"
           },
           "service": {
             "type": "string"

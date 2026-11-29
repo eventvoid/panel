@@ -543,6 +543,7 @@ type TaskStats struct {
 	BlockRead  uint64  `json:"block_read"`  // cumulative bytes read from block devices
 	BlockWrite uint64  `json:"block_write"` // cumulative bytes written to block devices
 	Err        string  `json:"err,omitempty"`
+	Partial    bool    `json:"partial,omitempty"`
 }
 
 const maxContainerStatsStreams = 16

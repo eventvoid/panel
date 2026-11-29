@@ -21,7 +21,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"modularnost/internal/agent"
 	"modularnost/internal/docker"
 	"modularnost/internal/modules"
 	"modularnost/internal/store"
@@ -34,7 +33,7 @@ var Version = "dev"
 
 type Server struct {
 	Docker             *docker.Client
-	Metrics            *agent.Collector
+	Metrics            agentClient
 	DB                 *store.DB
 	RegistryEncryption cipher.AEAD
 	Modules            *modules.Registry
@@ -65,6 +64,12 @@ type Server struct {
 	logins         loginLimiter
 	passwordChecks atomic.Int32
 	hookRequests   webhookLimiter
+}
+
+type agentClient interface {
+	Stats(context.Context, string) ([]docker.TaskStats, error)
+	LocalRequest(context.Context, netip.Addr, string, string, any, any) error
+	VerifyRegistry(context.Context, netip.Addr, string, string, string) (string, error)
 }
 
 func (s *Server) streamContext(ctx context.Context) (context.Context, func()) {

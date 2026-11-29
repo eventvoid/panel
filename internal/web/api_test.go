@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"modularnost/internal/docker"
 	"modularnost/internal/modules"
@@ -310,6 +312,65 @@ func TestToAPITaskStatsKeepsNodeErrors(t *testing.T) {
 	})
 	if len(got) != 2 || got[0].CPU != 12.5 || got[0].MemLimit != 200 || got[1].Error != "agent unreachable" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+type statsAgentStub struct {
+	agentClient
+	stats func(context.Context, string) ([]docker.TaskStats, error)
+}
+
+func (s statsAgentStub) Stats(ctx context.Context, service string) ([]docker.TaskStats, error) {
+	return s.stats(ctx, service)
+}
+
+func TestStatsEndpointsKeepPartialMarker(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	user, err := db.CreateUser("ann", "s3cret-pass", store.RoleViewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := db.CreateToken(user.ID, "stats", store.RoleViewer, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := modules.NewRegistry(nil, "secret")
+	reg.Pin(modules.Module{Name: "m", Manifest: modules.Manifest{Permissions: []string{"stats:read"}}})
+	const discoveryError = "agent discovery failed: DNS unavailable"
+	s := &Server{DB: db, Modules: reg, Metrics: statsAgentStub{stats: func(_ context.Context, service string) ([]docker.TaskStats, error) {
+		return []docker.TaskStats{
+			{Node: "manager", Service: service, Slot: 1, Mem: 128},
+			{Node: "tasks.panel_agent", Err: discoveryError, Partial: true},
+		}, nil
+	}}}
+	handler := s.Routes()
+	for _, tc := range []struct{ name, path, errorField string }{
+		{"public", "/api/v1/stats", "error"},
+		{"module", "/internal/stats", "err"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path+"?service=web", nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("X-Panel-Module", "m")
+			req.Header.Set("X-Panel-Token", reg.Token("m"))
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			var rows []map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &rows); w.Code != http.StatusOK || err != nil || len(rows) != 2 {
+				t.Fatalf("stats response: %d %s", w.Code, w.Body)
+			}
+			_, hasPartial := rows[0]["partial"]
+			if rows[0]["node"] != "manager" || rows[0]["service"] != "web" || rows[0]["mem"] != float64(128) || hasPartial {
+				t.Errorf("local stats: %v", rows[0])
+			}
+			if rows[1]["node"] != "tasks.panel_agent" || rows[1][tc.errorField] != discoveryError || rows[1]["partial"] != true {
+				t.Errorf("discovery failure: %v", rows[1])
+			}
+		})
 	}
 }
 
