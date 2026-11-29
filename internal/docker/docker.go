@@ -537,7 +537,7 @@ type TaskStats struct {
 	Slot       int     `json:"slot"`
 	CPU        float64 `json:"cpu"`         // percent of one core, same as docker stats
 	Mem        uint64  `json:"mem"`         // bytes
-	MemLimit   uint64  `json:"mem_limit"`   // bytes, 0 when no limit is set
+	MemLimit   uint64  `json:"mem_limit"`   // Docker-reported bytes, node total when unlimited
 	NetRX      uint64  `json:"net_rx"`      // cumulative received bytes
 	NetTX      uint64  `json:"net_tx"`      // cumulative transmitted bytes
 	BlockRead  uint64  `json:"block_read"`  // cumulative bytes read from block devices

@@ -53,6 +53,12 @@ and keys live in `/etc/modularnost`.
 | `PANEL_VERSION` | `latest` | image tag, see the table below |
 | `PANEL_IMAGE` | `ghcr.io/modularnost/panel:$PANEL_VERSION` | your own build |
 | `PANEL_STACK` | `panel` | stack name |
+| `PANEL_INSTALL_MODE` | `standalone` | `existing-swarm` deploys to a running Swarm |
+| `PANEL_PORT` | `8080` | published HTTP port in `existing-swarm` mode |
+| `PANEL_CONFIG` | `/etc/modularnost` | directory for generated Compose and keys |
+| `PANEL_NETWORK` | `modularnost` | overlay network name in `standalone` mode |
+| `PANEL_INSTALL_LOG` | `/var/log/modularnost-install.log` | installer log path |
+| `PANEL_ADMIN_PASSWORD` | generated | initial admin password |
 | `ADVERTISE_ADDR` | detected | swarm address, if the host has several |
 | `FIREWALL` | `on` | `off` leaves the host's firewall as it was, see [Ports](#ports) |
 | `FIREWALL_ALLOW` | | more ports to keep reachable, `10050/tcp,53/udp`; read on the first install only, later use the Ports page |
@@ -145,13 +151,7 @@ hostname targeting container port `8080`. Keep the panel and agents on their
 shared stack network. Set `PANEL_AGENT_SERVICE` to `<stack-name>_agent` if
 the stack is named anything other than `panel`.
 
-On a cluster with multiple managers, pin the panel to the manager that holds
-its SQLite volume. To update a stack managed outside the panel, change the
-image tag for the panel and agents in that stack's Compose and redeploy it.
-Back up the database volume first. **Settings → Updates** changes the
-running services and can rewrite the installer-managed Compose when
-`PANEL_STACK_FILE` is mounted. It cannot rewrite the Compose stored in
-Portainer.
+On a cluster with multiple managers, pin the panel to the manager that holds its SQLite volume to prevent Swarm from starting it on another manager, where it can open an empty database, create a new admin, and show no deploy history. To update a stack managed outside the panel, change the image tag for the panel and agents in that stack's Compose and redeploy it. Back up the database volume first. **Settings → Updates** changes the running services and can rewrite the installer-managed Compose when `PANEL_STACK_FILE` is mounted. It cannot rewrite the Compose stored in Portainer.
 
 Expand a version under **Release notes** to read its formatted changelog.
 Expand **Manual update** for a SQLite backup command and the installer command.
@@ -221,13 +221,18 @@ still permits Docker API calls. Keep the socket private.
 | Variable | Default | |
 | --- | --- | --- |
 | `PANEL_ADDR` | `:8080` | |
-| `PANEL_DB` | `modularnost.db` | SQLite file |
+| `PANEL_DB` | `/data/modularnost.db` in the image, `modularnost.db` when run from source | SQLite file |
 | `PANEL_ADMIN_USER` | `admin` | first start only |
 | `PANEL_ADMIN_PASSWORD` | generated | first start only |
 | `PANEL_MODULE_SECRET` | new on every start | signs module and agent tokens; pin it if you run agents |
 | `PANEL_AGENT_SERVICE` | unset | agent service name, e.g. `panel_agent`; unset means single-node |
 | `PANEL_AGENT_PORT` | `8080` | port the agents listen on |
-| `PANEL_MODE` | unset | `agent` runs this binary as a node agent instead of the panel |
+| `PANEL_MODE` | unset (panel) | `agent` reports node stats, `firewall` applies node firewall rules, `firewall-clear` removes those rules and exits |
+| `PANEL_NODE` | Docker node name for the agent, OS hostname for the firewall | node name reported to the panel |
+| `PANEL_CORE_URL` | unset | panel URL required in `firewall` mode |
+| `PANEL_FIREWALL_SSH` | unset | comma-separated SSH ports to keep open in addition to `22` |
+| `PANEL_FIREWALL_KEEP` | unset | initial allowed ports, e.g. `10050/tcp,53/udp` |
+| `PANEL_NETWORK` | detected | overrides the default network for modules |
 | `PANEL_UPDATE_CHECK` | on | `off` stops the panel from asking GitHub for new releases |
 | `PANEL_STACK_FILE` | unset | the installer's compose file, mounted into the panel: an update from the panel retags its image lines |
 | `PANEL_REGISTRY_KEY_FILE` | unset | path to a file with a 32-byte hex key for saved private registry tokens |
@@ -366,15 +371,15 @@ agent usage and choose limits for your cluster.
 
 | | viewer | operator | admin |
 | --- | --- | --- | --- |
-| services, logs, history | ✔ | ✔ | ✔ |
-| update a service, redeploy a stack | | ✔ | ✔ |
-| Traefik, webhooks, users, tokens | | | ✔ |
+| View stacks, services, logs, deploy history, stats, networks, and volumes | ✔ | ✔ | ✔ |
+| Redeploy services and stacks | | ✔ | ✔ |
+| Create, edit, or delete stacks and delete services | | | ✔ |
+| Access Nodes, Ports, Secrets, Configs, Registries, Updates, Traefik, webhooks, users, and tokens | | | ✔ |
+| Manage networks, volumes, and module installations | | | ✔ |
 
 Module access depends on each contribution's minimum role.
 
-CI tokens are created on the Users page and sent as
-`Authorization: Bearer <token>`. A token's role can only be weaker than its
-owner's, never stronger.
+CI tokens are created on the Users page and sent as `Authorization: Bearer <token>`. A token's role can be the same as its owner's or weaker.
 
 ## Webhook from CI
 
