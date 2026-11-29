@@ -101,16 +101,16 @@ kernel's IPsec (`esp4`); some images switch it off, and the installer then creat
 the network plain and says so. Traffic between servers is then not encrypted: use a
 private network or WireGuard (`ADVERTISE_ADDR`) there.
 
-The rules live in the kernel: a stopped service leaves them in place, a reboot
-clears them until the service is back (some seconds), and `uninstall.sh` removes
-the chain on the node it runs on.
+The rules live in the kernel: a stopped service leaves them in place, a reboot clears them until the service is back (some seconds), and `uninstall.sh` removes the chains on the node it runs on.
 
 To remove it again — the swarm and other stacks are left alone:
 
 ```sh
-sudo sh scripts/uninstall.sh            # keeps the database and certificates
-sudo sh scripts/uninstall.sh --purge    # deletes them too
+sudo sh scripts/uninstall.sh
+sudo sh scripts/uninstall.sh --purge
 ```
+
+By default, uninstall keeps the database, any certificates, the configuration directory and the panel network. With `--purge`, it deletes the database, any certificates and the configuration directory (including the key for saved registry credentials), and removes the panel network.
 
 ### Existing Swarm
 
