@@ -156,6 +156,10 @@ type Module struct {
 	BaseURL      string
 	PullRegistry string
 	Manifest     Manifest
+	Requested    []string
+	Approved     []string
+	Pending      []string
+	effective    []string
 	State        string
 	Err          string // why it is not ready
 	LabelError   string
@@ -179,16 +183,26 @@ func classify(running, desired uint64, failure string, fetch error) (state, msg 
 	}
 }
 
-func (m Module) Allowed(perm string) bool {
-	return slices.Contains(m.Manifest.Permissions, perm)
+func (m Module) Has(perm string) bool {
+	return slices.Contains(m.effective, perm)
+}
+
+func (m Module) CatalogManaged() bool {
+	return m.approval != nil || m.CatalogError != ""
+}
+
+type ApprovalReader interface {
+	GetModuleApproval(context.Context, string) ([]string, error)
 }
 
 type Registry struct {
-	dk     *docker.Client
-	secret []byte
-	http   *http.Client
+	dk        *docker.Client
+	secret    []byte
+	http      *http.Client
+	approvals ApprovalReader
 
 	mu         sync.Mutex
+	pinned     []Module
 	cached     []Module
 	at         time.Time
 	generation uint64
@@ -206,10 +220,11 @@ type discoveryRefresh struct {
 	err        error
 }
 
-func NewRegistry(dk *docker.Client, secret string) *Registry {
+func NewRegistry(dk *docker.Client, secret string, approvals ApprovalReader) *Registry {
 	return &Registry{
-		dk:     dk,
-		secret: []byte(secret),
+		dk:        dk,
+		secret:    []byte(secret),
+		approvals: approvals,
 		http: &http.Client{
 			Timeout: 5 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -266,9 +281,10 @@ func (r *Registry) list(ctx context.Context, requireFresh bool) ([]Module, error
 		}
 		flight = &discoveryRefresh{done: make(chan struct{}), generation: r.generation}
 		r.refreshing = flight
+		pinned := r.pinned
 		r.mu.Unlock()
 
-		mods, err := r.discover(ctx)
+		mods, err := r.discover(ctx, pinned)
 		if err == nil {
 			err = ctx.Err()
 		}
@@ -287,7 +303,14 @@ func (r *Registry) list(ctx context.Context, requireFresh bool) ([]Module, error
 	}
 }
 
-func (r *Registry) discover(ctx context.Context) ([]Module, error) {
+func (r *Registry) discover(ctx context.Context, pinned []Module) ([]Module, error) {
+	if pinned != nil {
+		mods := slices.Clone(pinned)
+		for i := range mods {
+			r.loadPermissions(ctx, &mods[i])
+		}
+		return mods, nil
+	}
 	svcs, err := r.dk.ServicesWithLabel(ctx, LabelEnabled, "true")
 	if err != nil {
 		return nil, err
@@ -359,11 +382,37 @@ func (r *Registry) discoverServices(ctx context.Context, svcs []docker.Service) 
 		wg.Go(func() {
 			defer func() { <-slots }()
 			r.loadManifest(ctx, entry, sv)
+			r.loadPermissions(ctx, entry)
 		})
 	}
 	wg.Wait()
 	slices.SortFunc(mods, func(a, b Module) int { return strings.Compare(a.Name, b.Name) })
 	return mods, nil
+}
+
+func (r *Registry) loadPermissions(ctx context.Context, m *Module) {
+	m.Requested = slices.Compact(slices.Sorted(slices.Values(m.Manifest.Permissions)))
+	switch {
+	case m.approval != nil:
+		if m.OK() {
+			m.Approved = slices.Compact(slices.Sorted(slices.Values(m.approval.Permissions)))
+		}
+	case r.approvals != nil:
+		approved, err := r.approvals.GetModuleApproval(ctx, strings.ToLower(m.Name))
+		if err != nil {
+			log.Printf("module %s: %v", m.Name, err)
+			approved = nil
+		}
+		m.Approved = approved
+	}
+	m.effective, m.Pending = nil, nil
+	for _, perm := range m.Requested {
+		if slices.Contains(m.Approved, perm) {
+			m.effective = append(m.effective, perm)
+		} else {
+			m.Pending = append(m.Pending, perm)
+		}
+	}
 }
 
 func (r *Registry) loadManifest(ctx context.Context, m *Module, sv docker.Service) {
@@ -438,20 +487,19 @@ func (r *Registry) Refresh(ctx context.Context) {
 	}
 }
 
-// Pin makes the registry answer with exactly these modules and never ask Docker.
-// It is for tests of what sits above discovery.
+// Pin supplies discovered manifests to tests without asking Docker.
 func (r *Registry) Pin(mods ...Module) {
 	r.mu.Lock()
 	r.generation++
-	r.cached, r.at = mods, time.Now().Add(24*time.Hour)
+	r.pinned = append([]Module{}, mods...)
+	r.cached, r.at = r.pinned, time.Time{}
 	r.mu.Unlock()
 }
 
-// Forget drops the cache; call it after installing or removing a module.
+// Forget expires the cache but keeps the catalog token precheck available.
 func (r *Registry) Forget() {
 	r.mu.Lock()
 	r.generation++
-	r.cached = nil
 	r.at = time.Time{}
 	r.mu.Unlock()
 }

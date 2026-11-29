@@ -87,12 +87,12 @@ func TestMigrationsPreserveExistingRows(t *testing.T) {
 		t.Errorf("tokens = %+v, %v, want %+v", got, err, token)
 	}
 	if got, ok, err := db.Stack(stack.Name); err != nil || !ok || got != stack {
-		t.Errorf("stack = %+v, found %t, err %v, want %+v", got, ok, err, stack)
+		t.Errorf("stack = %+v, found %t, error %v, want %+v", got, ok, err, stack)
 	}
 	if got, err := db.WebhookByToken(webhookToken); err != nil || got != hook {
 		t.Errorf("webhook = %+v, %v, want %+v", got, err, hook)
 	}
-	if got, err := db.RecentDeploys(10); err != nil || !slices.Equal(got, []DeployEvent{deploy}) {
+	if got, err := db.RecentDeploys(10, 0); err != nil || !slices.Equal(got, []DeployEvent{deploy}) {
 		t.Errorf("deploy events = %+v, %v, want %+v", got, err, deploy)
 	}
 }

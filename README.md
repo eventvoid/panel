@@ -232,6 +232,9 @@ still permits Docker API calls. Keep the socket private.
 | `PANEL_FIREWALL_SSH` | unset | comma-separated SSH ports to keep open in addition to `22` |
 | `PANEL_FIREWALL_KEEP` | unset | initial allowed ports, e.g. `10050/tcp,53/udp` |
 | `PANEL_NETWORK` | detected | overrides the default network for modules |
+| `PANEL_INSTALL_MODE` | unset | installer mode for the manual update command |
+| `PANEL_PORT` | unset | published port for existing-Swarm installer updates |
+| `PANEL_CONFIG` | unset | custom host config directory for installer updates |
 | `PANEL_UPDATE_CHECK` | on | `off` stops the panel from asking GitHub for new releases |
 | `PANEL_STACK_FILE` | unset | the installer's compose file, mounted into the panel: an update from the panel retags its image lines |
 | `PANEL_REGISTRY_KEY_FILE` | unset | path to a file with a 32-byte hex key for saved private registry tokens |
@@ -288,14 +291,12 @@ at the registry when removing access.
   Traefik labels and webhooks.
 - **Update** — force-update that re-pulls the image from the registry, so a CI
   push is enough to roll a service forward.
-- **Stacks** — deploy, edit and redeploy saved Compose files. Browse services
-  in existing stacks and see the last deployment recorded by the panel and
-  the latest Swarm service update.
+- **Stacks** — deploy, edit and redeploy saved Compose files. Browse services in existing stacks and see the last deployment recorded by the panel and the latest Swarm service update. The YAML editor highlights syntax, suggests Compose keys and values, and flags issues inline.
 - **Logs** — SSE stream, filter by replica, pause. Lines from different replicas are tagged with their slot: `[1]`, `[2]`. Lines longer than 1 MiB end with `[line truncated]` and the stream continues with the next line.
 - **Traefik** — a form instead of hand-editing labels. The panel only writes
   labels; Traefik picks them up on its own.
 - **Webhooks** — `POST /hook/<secret>` from CI.
-- **Deploy history** — the one thing Swarm itself doesn't keep.
+- **Deploy history** — the one thing Swarm itself doesn't keep. Select **Load more** on the Deploys page or a service's Deploys tab to see older entries.
 - **Audit log** — admins can review the last 90 days of write requests under Settings.
 - **Secrets** — admins can create secrets, inspect service attachments, and
   preview rotation for standalone services. Edit the Compose file to change
@@ -394,8 +395,9 @@ A module answers `GET /manifest`:
  "permissions":["service:read","service:update"]}
 ```
 
-Modules call the core with the permissions declared in their manifests.
-They have no direct access to the Docker socket.
+Modules installed outside the catalog can use a permission only when their current manifest requests it and an administrator approves it on the Modules page. Modules have no direct access to the Docker socket.
+
+**After upgrading**, existing modules installed outside the catalog lose their permissions until an administrator approves them under **Modules → Installed**.
 
 Administrators can browse **Modules → Catalog**, then install a compatible
 module or open its installation guide. The catalog is fetched hourly from

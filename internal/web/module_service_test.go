@@ -47,8 +47,8 @@ func TestTagIsOnlyATag(t *testing.T) {
 }
 
 func TestModuleNeedsServiceCreateToCreateOrMove(t *testing.T) {
-	reg := modules.NewRegistry(nil, "secret")
-	reg.Pin(modules.Module{Name: "m", Manifest: modules.Manifest{Permissions: []string{"service:update"}}})
+	reg := modules.NewRegistry(nil, "secret", nil)
+	reg.Pin(modules.Module{Name: "m", Approved: []string{"service:update"}, Manifest: modules.Manifest{Permissions: []string{"service:update"}}})
 	_, base, _ := apiServerWith(t, func(s *Server) { s.Modules = reg })
 
 	for _, path := range []string{"/internal/services", "/internal/services/x/image"} {
@@ -126,8 +126,8 @@ func TestModuleServicePullRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := modules.NewRegistry(nil, "secret")
-	reg.Pin(modules.Module{Name: "m", PullRegistry: host, Manifest: modules.Manifest{Permissions: []string{"service:create"}}})
+	reg := modules.NewRegistry(nil, "secret", nil)
+	reg.Pin(modules.Module{Name: "m", PullRegistry: host, Approved: []string{"service:create"}, Manifest: modules.Manifest{Permissions: []string{"service:create"}}})
 	c, base, db := apiServerWith(t, func(s *Server) {
 		s.Docker, s.Modules, s.RegistryEncryption = dk, reg, encryption
 	})

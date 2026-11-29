@@ -12,7 +12,7 @@ func fetch(t *testing.T, body string) (Manifest, error) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(body)) }))
 	defer srv.Close()
-	r := NewRegistry(nil, "secret")
+	r := NewRegistry(nil, "secret", nil)
 	m := Module{Name: "m", BaseURL: srv.URL}
 	err := r.fetchManifest(context.Background(), &m)
 	return m.Manifest, err

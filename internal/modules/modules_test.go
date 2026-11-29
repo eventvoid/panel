@@ -43,7 +43,7 @@ func TestDiscoverModulePort(t *testing.T) {
 	} {
 		t.Run("label="+tc.label, func(t *testing.T) {
 			var hosts []string
-			r := NewRegistry(nil, "secret")
+			r := NewRegistry(nil, "secret", nil)
 			r.http.Transport = moduleTransport(func(req *http.Request) (*http.Response, error) {
 				hosts = append(hosts, req.URL.Host)
 				rec := httptest.NewRecorder()
@@ -87,7 +87,7 @@ func TestManifestSizeLimit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := strings.NewReader(manifest + strings.Repeat(" ", tc.size-len(manifest)))
-			r := NewRegistry(nil, "secret")
+			r := NewRegistry(nil, "secret", nil)
 			r.http.Transport = moduleTransport(func(*http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
 			})
@@ -143,7 +143,7 @@ func TestDiscoveryServesCachedListWhileRefreshingAndHonorsForget(t *testing.T) {
 	defer dk.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	r := NewRegistry(dk, "test-secret")
+	r := NewRegistry(dk, "test-secret", nil)
 	r.cached = []Module{{Name: "previous"}}
 	r.at = time.Now().Add(-ttl)
 	result := make(chan error, 1)
@@ -181,7 +181,7 @@ func TestDiscoveryServesCachedListWhileRefreshingAndHonorsForget(t *testing.T) {
 
 func TestModuleCredentialsAreSeparateFromSystemCredentials(t *testing.T) {
 	const secret = "test-secret"
-	r := NewRegistry(nil, secret)
+	r := NewRegistry(nil, secret, nil)
 	for _, name := range []string{"agent", "firewall", "service:agent", "service:firewall"} {
 		if r.ValidToken(name, agent.Token(secret)) || r.ValidToken(name, firewall.Token(secret)) {
 			t.Errorf("system credential accepted for module %q", name)
@@ -190,7 +190,7 @@ func TestModuleCredentialsAreSeparateFromSystemCredentials(t *testing.T) {
 }
 
 func TestTokenAndPermissions(t *testing.T) {
-	r := NewRegistry(nil, "secret")
+	r := NewRegistry(nil, "secret", nil)
 	tok := r.Token("hello")
 	if !r.ValidToken("hello", tok) {
 		t.Fatal("a module's own token was rejected")
@@ -203,12 +203,13 @@ func TestTokenAndPermissions(t *testing.T) {
 		t.Fatal("empty or forged token accepted")
 	}
 	// Different secrets must produce different tokens.
-	if NewRegistry(nil, "other").Token("hello") == tok {
+	if NewRegistry(nil, "other", nil).Token("hello") == tok {
 		t.Fatal("token does not depend on the secret")
 	}
 
-	m := Module{Manifest: Manifest{Permissions: []string{"service:read"}}}
-	if !m.Allowed("service:read") || m.Allowed("service:update") {
+	m := Module{Manifest: Manifest{Permissions: []string{"service:read"}}, Approved: []string{"service:read"}}
+	r.loadPermissions(t.Context(), &m)
+	if !m.Has("service:read") || m.Has("service:update") {
 		t.Fatal("permission check is lying")
 	}
 }
@@ -223,7 +224,7 @@ func TestManifestFetchCarriesTheToken(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := NewRegistry(nil, "secret")
+	r := NewRegistry(nil, "secret", nil)
 	m := Module{Name: "hello", BaseURL: srv.URL}
 	if err := r.fetchManifest(context.Background(), &m); err != nil {
 		t.Fatal(err)
@@ -246,7 +247,7 @@ func TestRegistryStopsAtRedirects(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := NewRegistry(nil, "secret")
+	r := NewRegistry(nil, "secret", nil)
 	m := Module{Name: "example", BaseURL: srv.URL}
 	if _, err := r.Act(t.Context(), m, "/action/example", nil, Viewer{}); err == nil {
 		t.Error("action accepted a redirect response")
