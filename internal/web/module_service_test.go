@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -32,6 +33,74 @@ func TestModuleServiceIsRefusedBeforeItIsCreated(t *testing.T) {
 		if (err == nil) != (c.want == "") || (err != nil && !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
+	}
+}
+
+func TestModuleServiceLabels(t *testing.T) {
+	for _, tc := range []struct {
+		key     string
+		refused bool
+	}{
+		{"traefik.http.routers.shop.rule", false},
+		{"traefik.http.routers.shop-admin.rule", false},
+		{"traefik.http.services.shop.loadbalancer.server.port", false},
+		{"traefik.http.middlewares.shop-auth.basicauth.users", false},
+		{"Traefik.HTTP.Routers.SHOP.Rule", false},
+		{"traefik.enable", false},
+		{"traefik.swarm.network", false},
+		{"traefik.docker.network", false},
+		{"traefik.swarm.lbswarm", false},
+		{"traefik.docker.lbswarm", false},
+		{"com.example.x", false},
+		{"traefik.http.routers.panel.rule", true},
+		{"traefik.http.services.panel.loadbalancer.server.port", true},
+		{"traefik.http.routers.shopx.rule", true},
+		{"traefik.http.routers.shop.priority", true},
+		{"Traefik.HTTP.Routers.SHOP.Priority", true},
+		{"traefik.http.routers.shop", true},
+		{"traefik.http.routers.shop.", true},
+		{"traefik.http.servers.shop.rule", true},
+		{"traefik.tcp.routers.shop.rule", true},
+		{"traefik.udp.services.shop.loadbalancer.server.port", true},
+		{"traefik.tls.stores.default.defaultcertificate.certfile", true},
+		{"traefik.swarm.other", true},
+		{"Traefik.HTTP.Routers.Panel.Rule", true},
+		{"panel.module", true},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			in := moduleService{Name: "shop", Image: "shop:1", Labels: map[string]string{tc.key: "value"}}
+			err := in.validate()
+			if tc.refused {
+				if err == nil || !strings.Contains(err.Error(), tc.key) {
+					t.Fatalf("expected an error naming %q, got %v", tc.key, err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestModuleServiceRoutesRefuseReservedLabels(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("DOCKER_TLS_VERIFY", "")
+	t.Setenv("DOCKER_CERT_PATH", "")
+	dk, err := docker.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { dk.Close() })
+	s := &Server{Docker: dk}
+	// If validation is missing, the canceled context keeps Docker calls off the socket.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	const label = "traefik.http.routers.panel.rule"
+	body := strings.NewReader(`{"name":"shop","image":"shop:1","labels":{"` + label + `":"value"}}`)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/internal/services", body)
+	res := httptest.NewRecorder()
+	s.apiCreateService(res, req, modules.Module{Name: "m"})
+	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), label) {
+		t.Fatalf("got %d %q, want %d naming %q", res.Code, res.Body, http.StatusBadRequest, label)
 	}
 }
 
