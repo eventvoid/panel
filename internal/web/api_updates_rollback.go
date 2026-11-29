@@ -21,7 +21,7 @@ type apiUpdateRollbackStarted struct {
 type updateRollbackStartedOutput struct{ Body apiUpdateRollbackStarted }
 
 func (s *Server) registerUpdateRollback(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "rollback-update", Method: http.MethodPost, Path: "/api/v1/updates/rollback",

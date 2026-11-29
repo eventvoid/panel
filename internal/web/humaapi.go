@@ -59,8 +59,8 @@ func init() {
 
 var signedIn = []map[string][]string{{"cookie": {}}, {"bearer": {}}}
 
-func (s *Server) humaAuth(api huma.API, need string) func(huma.Context, func(huma.Context)) {
-	return func(ctx huma.Context, next func(huma.Context)) {
+func (s *Server) humaAuth(api huma.API, need string) huma.Middlewares {
+	auth := huma.Middlewares{func(ctx huma.Context, next func(huma.Context)) {
 		r, _ := humago.Unwrap(ctx)
 		u, status, msg := s.authorize(r, need)
 		if status != 0 {
@@ -68,7 +68,20 @@ func (s *Server) humaAuth(api huma.API, need string) func(huma.Context, func(hum
 			return
 		}
 		next(huma.WithValue(ctx, ctxKey{}, u))
-	}
+	}}
+	spec := api.OpenAPI()
+	spec.OnAddOperation = append(spec.OnAddOperation, func(_ *huma.OpenAPI, op *huma.Operation) {
+		// Operations share this slice, so its first element identifies the auth check.
+		if len(op.Middlewares) == 0 || &op.Middlewares[0] != &auth[0] {
+			return
+		}
+		description := "Requires the " + need + " role."
+		if op.Description != "" {
+			description += "\n\n" + op.Description
+		}
+		op.Description = description
+	})
+	return auth
 }
 
 type reqKey struct{}
@@ -97,6 +110,7 @@ type serviceOutput struct{ Body apiService }
 
 func (s *Server) registerAPI(mux *http.ServeMux) huma.API {
 	cfg := huma.DefaultConfig("modularnost", "v1")
+	cfg.Info.Description = "The modularnost API manages Docker Swarm stacks, services, and cluster resources under `/api/v1`. Errors use a JSON problem response with a machine-readable `error.code` field. Roles from lowest to highest are `viewer`, `operator`, and `admin`."
 	cfg.OpenAPIPath = "/api/v1/openapi"
 	// The docs page pulls its renderer from a CDN, which an air-gapped panel
 	// cannot reach; the spec itself is enough.
@@ -104,8 +118,14 @@ func (s *Server) registerAPI(mux *http.ServeMux) huma.API {
 	cfg.SchemasPath = ""
 	cfg.CreateHooks = nil
 	cfg.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
-		"cookie": {Type: "apiKey", In: "cookie", Name: sessionCookie},
-		"bearer": {Type: "http", Scheme: "bearer"},
+		"cookie": {
+			Type: "apiKey", In: "cookie", Name: sessionCookie,
+			Description: "Send the session cookie set by `POST /api/v1/auth/login`.",
+		},
+		"bearer": {
+			Type: "http", Scheme: "bearer",
+			Description: "Send `Authorization: Bearer <token>` with an API token created on the Users page or through `POST /api/v1/tokens`.",
+		},
 	}
 	// Types are named api*; the spec should not say so.
 	cfg.Components.Schemas = huma.NewMapRegistry("#/components/schemas/", func(t reflect.Type, hint string) string {
@@ -128,11 +148,11 @@ func (s *Server) registerAPI(mux *http.ServeMux) huma.API {
 		next(huma.WithValue(ctx, reqKey{}, r))
 	})
 
-	viewer := huma.Middlewares{s.humaAuth(api, store.RoleViewer)}
+	viewer := s.humaAuth(api, store.RoleViewer)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "login", Method: http.MethodPost, Path: "/api/v1/auth/login",
-		Summary: "Sign in; the session cookie is set on the response",
+		Summary: "Sign in; the session cookie is set on the response", Description: "No sign-in required.",
 	}, func(ctx context.Context, in *loginInput) (*loginOutput, error) {
 		r, _ := ctx.Value(reqKey{}).(*http.Request)
 		u, wait, err := s.authenticatePassword(r, in.Body.Username, in.Body.Password)
@@ -163,7 +183,7 @@ func (s *Server) registerAPI(mux *http.ServeMux) huma.API {
 
 	huma.Register(api, huma.Operation{
 		OperationID: "logout", Method: http.MethodPost, Path: "/api/v1/auth/logout",
-		Summary: "End the session", DefaultStatus: http.StatusNoContent,
+		Summary: "End the session", Description: "No sign-in required.", DefaultStatus: http.StatusNoContent,
 	}, func(ctx context.Context, _ *struct{}) (*logoutOutput, error) {
 		r, _ := ctx.Value(reqKey{}).(*http.Request)
 		if err := s.revokeSession(r); err != nil {
@@ -241,5 +261,6 @@ func (s *Server) registerAPI(mux *http.ServeMux) huma.API {
 	s.registerUpdates(api)
 	s.registerUpdateApply(api)
 	s.registerUpdateRollback(api)
+	s.registerAudit(api)
 	return api
 }

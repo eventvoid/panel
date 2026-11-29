@@ -28,10 +28,10 @@ type updateStartedOutput struct{ Body apiUpdateStarted }
 
 // panelUpdateDelay leaves the answer time to reach the client: moving the
 // panel's own service replaces the process that is writing it.
-const panelUpdateDelay = time.Second
+var panelUpdateDelay = time.Second
 
 func (s *Server) registerUpdateApply(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "apply-update", Method: http.MethodPost, Path: "/api/v1/updates/apply",

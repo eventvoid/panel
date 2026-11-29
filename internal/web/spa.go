@@ -11,13 +11,16 @@ import (
 
 // spaHandler serves the built frontend: the file when there is one,
 // index.html for every other path, so a client-side route survives a reload.
-func spaHandler(fsys fs.FS) http.HandlerFunc {
+func (s *Server) spaHandler(fsys fs.FS) http.HandlerFunc {
 	index, indexErr := fs.ReadFile(fsys, "index.html")
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		if s.isHTTPS(r) {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 		if st, err := fs.Stat(fsys, name); err == nil && !st.IsDir() {
 			if strings.HasPrefix(name, "assets/") {

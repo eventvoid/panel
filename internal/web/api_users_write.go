@@ -43,7 +43,7 @@ type userOutput struct{ Body apiUser }
 type tokenCreatedOutput struct{ Body apiTokenCreated }
 
 func (s *Server) registerUserActions(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "create-user", Method: http.MethodPost, Path: "/api/v1/users",
