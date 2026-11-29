@@ -145,6 +145,8 @@ hostname targeting container port `8080`. Keep the panel and agents on their
 shared stack network. Set `PANEL_AGENT_SERVICE` to `<stack-name>_agent` if
 the stack is named anything other than `panel`.
 
+Set `PANEL_TRUSTED_PROXY_SERVICE` to your reverse proxy's Swarm service name (for example, `panel_traefik`), or set `PANEL_TRUSTED_PROXIES` to its fixed addresses. The standalone installer configures its Traefik service automatically.
+
 On a cluster with multiple managers, pin the panel to the manager that holds
 its SQLite volume. To update a stack managed outside the panel, change the
 image tag for the panel and agents in that stack's Compose and redeploy it.
@@ -231,16 +233,10 @@ still permits Docker API calls. Keep the socket private.
 | `PANEL_UPDATE_CHECK` | on | `off` stops the panel from asking GitHub for new releases |
 | `PANEL_STACK_FILE` | unset | the installer's compose file, mounted into the panel: an update from the panel retags its image lines |
 | `PANEL_REGISTRY_KEY_FILE` | unset | path to a file with a 32-byte hex key for saved private registry tokens |
+| `PANEL_TRUSTED_PROXY_SERVICE` | unset | reverse proxy's Swarm service name; the panel resolves its task addresses every 30 seconds |
 | `PANEL_TRUSTED_PROXIES` | unset | addresses or CIDR ranges of the proxies in front of the panel, comma separated; see below |
 
-Sign-in attempts are slowed down per client address and per user name: after five
-wrong passwords the wait doubles, up to a minute, and the answer is `429` with
-`Retry-After`. Behind a proxy the panel sees the proxy's address for every
-client, so it reads the client from `X-Forwarded-For` only when the request
-comes from an address in `PANEL_TRUSTED_PROXIES`; the installer sets it to its
-own network. For HTTPS terminated by a proxy, configure the same setting so
-the panel uses `X-Forwarded-Proto: https` to set secure session cookies.
-Do not put a range there that clients can reach the panel from.
+Sign-in attempts are slowed down per client address and per user name: after five wrong passwords the wait doubles, up to a minute, and the answer is `429` with `Retry-After`. Behind a proxy the panel sees the proxy's address for every client, so it reads the client from `X-Forwarded-For` only when the request comes from a trusted proxy. The panel combines the task addresses from `PANEL_TRUSTED_PROXY_SERVICE` with any addresses or ranges in `PANEL_TRUSTED_PROXIES`. It uses the same trust check for `X-Forwarded-Proto: https` to set secure session cookies. Limit any configured ranges to addresses reserved for proxies.
 
 Expired sessions and API tokens are cleaned up at startup and every six hours.
 

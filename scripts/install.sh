@@ -101,7 +101,6 @@ existing-swarm)
 	fi
 	printf '  Stack     %s\n  Address   http://%s:%s (trusted LAN or VPN only)\n' "$STACK" "$ADDRESS" "$PORT"
 	NET=default
-	NET_SUBNETS=
 	FIREWALL=off
 	FW_NOTE="unchanged"
 	;;
@@ -261,9 +260,6 @@ elif [ "$ESP" = no ]; then
 else
 	run docker network create --driver overlay --opt encrypted --attachable "$NET"
 fi
-# Traefik reaches the panel from this network, so its address is the one whose
-# X-Forwarded-For the panel may believe; nothing outside the network is trusted.
-NET_SUBNETS=$(docker network inspect "$NET" --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' | tr -s ' ' ',' | sed 's/,$//')
 fi
 
 # --- Secrets ---
@@ -376,6 +372,7 @@ PANEL_PORTS=
 PANEL_PLACEMENT='[node.role == manager]'
 PUBLICATION=
 ACME_VOLUME=
+PROXY_ENV=
 if [ "$MODE" = standalone ]; then
 cat >"$CONFIG/stack.yml" <<COMPOSE
 services:
@@ -401,6 +398,7 @@ $ACME_ARGS
       placement:
         constraints: [node.role == manager]
 COMPOSE
+PROXY_ENV="      PANEL_TRUSTED_PROXY_SERVICE: \"${STACK}_traefik\""
 PUBLICATION="      labels:
         - traefik.enable=true
         - traefik.http.routers.panel.rule=Host(\`$DOMAIN\`)
@@ -432,7 +430,7 @@ cat >>"$CONFIG/stack.yml" <<COMPOSE
       PANEL_AGENT_SERVICE: ${STACK}_agent
       PANEL_STACK_FILE: /config/stack.yml
       PANEL_REGISTRY_KEY_FILE: /config/registry-key
-      PANEL_TRUSTED_PROXIES: "$NET_SUBNETS"
+$PROXY_ENV
 $FW_PANEL_ENV
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
