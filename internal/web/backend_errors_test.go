@@ -45,7 +45,11 @@ func TestBackendErrorsDoNotExposeDetails(t *testing.T) {
 	req := httptest.NewRequest("GET", "/stats", nil)
 	req.Header.Set("X-Panel-Token", agent.Token("agent-test"))
 	rec := httptest.NewRecorder()
-	agent.Routes("agent-test", "worker", dk).ServeHTTP(rec, req)
+	creds, err := agent.NewCredentials("agent-test", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.Routes(creds, "worker", dk).ServeHTTP(rec, req)
 	if rec.Code != 502 || strings.TrimSpace(rec.Body.String()) != "could not load metrics" {
 		t.Fatalf("agent stats: %d %s", rec.Code, rec.Body.String())
 	}

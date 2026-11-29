@@ -30,6 +30,9 @@ services:
     image: ${PANEL_IMAGE:-ghcr.io/modularnost/panel:0.7.0@sha256:ca93c6f4a0a3b5cb583fe8567d0a73f9c859e5d1d9633840885f188e225c6974}
     environment:
       PANEL_MODE: agent
+      # With both derived keys set, remove PANEL_MODULE_SECRET from this service.
+      # PANEL_AGENT_PUBLIC_KEY: ${PANEL_AGENT_PUBLIC_KEY}
+      # PANEL_AGENT_PROBE_KEY: ${PANEL_AGENT_PROBE_KEY}
       PANEL_MODULE_SECRET: ${PANEL_MODULE_SECRET:?set PANEL_MODULE_SECRET}
       PANEL_NODE: "{{.Node.Hostname}}"
     volumes:
@@ -37,5 +40,6 @@ services:
     deploy:
       mode: global
 
+# A separately deployed firewall can use PANEL_FIREWALL_TOKEN in its environment.
 volumes:
   panel-data:

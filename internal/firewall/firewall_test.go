@@ -3,6 +3,8 @@ package firewall
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -250,6 +252,33 @@ func TestTokenIsStableAndKeyedByTheSecret(t *testing.T) {
 	first, again := Token("a"), Token("a")
 	if first != again || first == Token("b") || len(first) != 64 {
 		t.Error("token")
+	}
+}
+
+type firewallTransport func(*http.Request) (*http.Response, error)
+
+func (f firewallTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestFirewallRequestsUseSuppliedToken(t *testing.T) {
+	const token = "dedicated-firewall-token"
+	var paths []string
+	c := &http.Client{Transport: firewallTransport(func(r *http.Request) (*http.Response, error) {
+		paths = append(paths, r.URL.Path)
+		if got := r.Header.Get("X-Panel-Token"); got != token {
+			t.Errorf("%s did not send the supplied token", r.URL.Path)
+		}
+		if r.Body != nil {
+			_ = r.Body.Close()
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})}
+	const core = "http://panel.example"
+	if _, err := fetch(t.Context(), c, core, token, "worker"); err != nil {
+		t.Fatal(err)
+	}
+	report(t.Context(), c, core, token, Status{Node: "worker"})
+	if !slices.Equal(paths, []string{"/internal/firewall", "/internal/firewall/applied"}) {
+		t.Errorf("request paths = %v", paths)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -20,23 +19,24 @@ type registryProbeRequest struct {
 	SealedAuth []byte `json:"sealed_auth"`
 }
 
-func registryProbeCipher(secret string) cipher.AEAD {
-	key := sha256.Sum256([]byte("panel:worker-registry-probe:" + secret))
+const registryProbeBodyLimit = 24 << 10
+
+func registryProbeCipher(key [32]byte) cipher.AEAD {
 	block, _ := aes.NewCipher(key[:])
 	aead, _ := cipher.NewGCMWithRandomNonce(block)
 	return aead
 }
 
-func registerRegistryProbeRoute(mux *http.ServeMux, dk *docker.Client, secret string, auth func(http.HandlerFunc) http.HandlerFunc) {
+func registerRegistryProbeRoute(mux *http.ServeMux, dk *docker.Client, aead cipher.AEAD, auth func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("POST /registry-probe", auth(func(w http.ResponseWriter, r *http.Request) {
 		var request registryProbeRequest
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 24<<10))
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, registryProbeBodyLimit))
 		if err := dec.Decode(&request); err != nil || dec.Decode(new(any)) != io.EOF ||
 			!docker.ValidRegistryProbe(request.Image, request.Endpoint) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		encoded, err := registryProbeCipher(secret).Open(nil, nil, request.SealedAuth, []byte(request.Image))
+		encoded, err := aead.Open(nil, nil, request.SealedAuth, []byte(request.Image))
 		if err != nil || len(encoded) == 0 {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -56,7 +56,7 @@ func registerRegistryProbeRoute(mux *http.ServeMux, dk *docker.Client, secret st
 func (c *Collector) VerifyRegistry(ctx context.Context, addr netip.Addr, endpoint, image, encodedAuth string) (string, error) {
 	request := registryProbeRequest{
 		Endpoint: endpoint, Image: image,
-		SealedAuth: registryProbeCipher(c.secret).Seal(nil, nil, []byte(encodedAuth), []byte(image)),
+		SealedAuth: c.probeCipher.Seal(nil, nil, []byte(encodedAuth), []byte(image)),
 	}
 	httpClient := *c.http
 	httpClient.Timeout = 75 * time.Second

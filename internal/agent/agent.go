@@ -5,9 +5,8 @@ package agent
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/cipher"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -18,30 +17,19 @@ import (
 	"time"
 
 	"modularnost/internal/docker"
+	"modularnost/internal/nodecred"
 )
 
-// Token is what the panel presents to an agent, and what the agent checks.
 func Token(secret string) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte("service:agent"))
-	return hex.EncodeToString(mac.Sum(nil))
+	return nodecred.AgentToken(secret)
 }
 
-func Routes(secret, node string, dk *docker.Client) http.Handler {
-	want := Token(secret)
+func Routes(creds Credentials, node string, dk *docker.Client) http.Handler {
 	mux := http.NewServeMux()
-	auth := func(next http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			if !hmac.Equal([]byte(r.Header.Get("X-Panel-Token")), []byte(want)) {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			next(w, r)
-		}
-	}
+	auth := creds.authenticate
 	registerNetworkRoutes(mux, dk, auth)
 	registerVolumeRoutes(mux, dk, auth)
-	registerRegistryProbeRoute(mux, dk, secret, auth)
+	registerRegistryProbeRoute(mux, dk, creds.probeCipher, auth)
 	mux.HandleFunc("GET /stats", auth(func(w http.ResponseWriter, r *http.Request) {
 		stats, err := dk.Stats(r.Context(), r.FormValue("service"))
 		if err != nil {
@@ -64,20 +52,25 @@ func Routes(secret, node string, dk *docker.Client) http.Handler {
 // Collector gathers stats from every agent, falling back to the local socket
 // when no agents are deployed (a single-node cluster does not need them).
 type Collector struct {
-	service    string // swarm service name of the agent, e.g. "panel_agent"
-	port       string
-	secret     string
-	local      *docker.Client
-	http       *http.Client
-	samplesMu  sync.Mutex
-	samples    map[string]*statsSample
-	collecting int
+	service     string // swarm service name of the agent, e.g. "panel_agent"
+	port        string
+	signingKey  ed25519.PrivateKey
+	legacyToken string
+	probeCipher cipher.AEAD
+	local       *docker.Client
+	http        *http.Client
+	samplesMu   sync.Mutex
+	samples     map[string]*statsSample
+	collecting  int
 }
 
 func NewCollector(service, port, secret string, local *docker.Client) *Collector {
 	return &Collector{
-		service: service, port: port, secret: secret, local: local,
-		http: &http.Client{Timeout: 10 * time.Second},
+		service: service, port: port, local: local,
+		signingKey:  nodecred.AgentSigningKey(secret),
+		legacyToken: Token(secret),
+		probeCipher: registryProbeCipher(nodecred.AgentProbeKey(secret)),
+		http:        &http.Client{Timeout: 10 * time.Second},
 	}
 }
 
@@ -149,11 +142,10 @@ func (c *Collector) fetch(ctx context.Context, addr, service string) ([]docker.T
 	if service != "" {
 		url += "?service=" + neturl.QueryEscape(service)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := c.signedRequest(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("X-Panel-Token", Token(c.secret))
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, err

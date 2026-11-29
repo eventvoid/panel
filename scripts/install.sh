@@ -267,7 +267,7 @@ NET_SUBNETS=$(docker network inspect "$NET" --format '{{range .IPAM.Config}}{{.S
 fi
 
 # --- Secrets ---
-# The module secret must survive a re-run: the agents authenticate with it.
+# Keep the module secret across installs so derived credentials stay valid.
 mkdir -p "$CONFIG"
 chmod 700 "$CONFIG"
 if [ "$MODE" = existing-swarm ]; then
@@ -278,6 +278,19 @@ if [ ! -f "$CONFIG/secret" ]; then
 	chmod 600 "$CONFIG/secret"
 fi
 SECRET=$(cat "$CONFIG/secret")
+PULL=always
+if [ -n "${PANEL_IMAGE:-}" ]; then
+	PULL=missing
+fi
+# A database path that cannot open makes images without this mode fail fast.
+NODE_CREDENTIALS=$(docker run --rm -i --pull="$PULL" --network none \
+	-e PANEL_MODE=node-credentials -e PANEL_DB=/dev/null/panel.db "$IMAGE" <"$CONFIG/secret" 2>>"$LOG") ||
+	die "could not derive node credentials from $IMAGE; see $LOG"
+AGENT_PUBLIC_KEY=$(printf '%s\n' "$NODE_CREDENTIALS" | sed -n 's/^PANEL_AGENT_PUBLIC_KEY=//p')
+AGENT_PROBE_KEY=$(printf '%s\n' "$NODE_CREDENTIALS" | sed -n 's/^PANEL_AGENT_PROBE_KEY=//p')
+FW_TOKEN=$(printf '%s\n' "$NODE_CREDENTIALS" | sed -n 's/^PANEL_FIREWALL_TOKEN=//p')
+[ -n "$AGENT_PUBLIC_KEY" ] && [ -n "$AGENT_PROBE_KEY" ] && [ -n "$FW_TOKEN" ] ||
+	die "incomplete node credentials from $IMAGE"
 if [ ! -f "$CONFIG/registry-key" ]; then
 	(umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$CONFIG/registry-key")
 fi
@@ -360,7 +373,7 @@ else
       disable: true
     environment:
       PANEL_MODE: firewall
-      PANEL_MODULE_SECRET: \"$SECRET\"
+      PANEL_FIREWALL_TOKEN: \"$FW_TOKEN\"
       PANEL_CORE_URL: \"$SCHEME://$DOMAIN\"
       PANEL_NODE: \"{{.Node.Hostname}}\"
     cap_add: [NET_ADMIN]
@@ -451,7 +464,8 @@ $PUBLICATION
     image: $IMAGE
     environment:
       PANEL_MODE: agent
-      PANEL_MODULE_SECRET: "$SECRET"
+      PANEL_AGENT_PUBLIC_KEY: "$AGENT_PUBLIC_KEY"
+      PANEL_AGENT_PROBE_KEY: "$AGENT_PROBE_KEY"
       PANEL_NODE: "{{.Node.Hostname}}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro

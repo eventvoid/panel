@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -78,19 +77,18 @@ func (c *Collector) nodeRequest(ctx context.Context, httpClient *http.Client, ad
 	if !addr.IsValid() {
 		return errors.New("node agent unavailable")
 	}
-	var body io.Reader
+	var body []byte
 	if input != nil {
-		encoded, err := json.Marshal(input)
+		var err error
+		body, err = json.Marshal(input)
 		if err != nil {
-			return err
+			return fmt.Errorf("encode agent request: %w", err)
 		}
-		body = bytes.NewReader(encoded)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://"+net.JoinHostPort(addr.String(), c.port)+path, body)
+	req, err := c.signedRequest(ctx, method, "http://"+net.JoinHostPort(addr.String(), c.port)+path, body)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("X-Panel-Token", Token(c.secret))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := httpClient.Do(req)
 	if err != nil {

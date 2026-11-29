@@ -130,9 +130,7 @@ first install. To remove the stack and keep its data, run
 
 #### Manual deployment or an existing reverse proxy
 
-Deploy [stack.yml](stack.yml) as a new stack from a manager or through
-Portainer. Set `PANEL_ADMIN_PASSWORD` and a shared `PANEL_MODULE_SECRET`.
-From a manager, run:
+Deploy [stack.yml](stack.yml) as a new stack from a manager or through Portainer. Set `PANEL_ADMIN_PASSWORD` and a shared `PANEL_MODULE_SECRET`. See [Metrics across nodes](#metrics-across-nodes) to give agents dedicated keys. From a manager, run:
 
 ```sh
 export PANEL_ADMIN_PASSWORD PANEL_MODULE_SECRET
@@ -162,7 +160,8 @@ also requires restoring the pre-update database.
 When upgrading across a change to the internal token format, redeploy the
 whole panel stack on the same version, including the agents and firewall.
 For installer-managed stacks, re-run the installer with the current settings.
-Mixed versions cannot authenticate to each other during the rollout.
+
+Follow those steps for the upgrade to signed panel-to-agent requests. Registry probes can fail during the rollout because their encryption key changes. Re-running the installer replaces the shared secret in worker service configurations with dedicated credentials. After upgrading an installer-managed cluster, delete `/etc/modularnost/secret` (or `$PANEL_CONFIG/secret`) and re-run the installer to rotate the master secret, after which modules receive their new tokens on the next manifest fetch.
 
 **Updates** shows the latest self-update, its Swarm rollout status and the
 path of the pre-update database copy. If Swarm rolls the service back,
@@ -224,10 +223,13 @@ still permits Docker API calls. Keep the socket private.
 | `PANEL_DB` | `modularnost.db` | SQLite file |
 | `PANEL_ADMIN_USER` | `admin` | first start only |
 | `PANEL_ADMIN_PASSWORD` | generated | first start only |
-| `PANEL_MODULE_SECRET` | new on every start | signs module and agent tokens; pin it if you run agents |
+| `PANEL_MODULE_SECRET` | new on every start | master secret for module tokens and node credentials; pin it if you run agents or firewalls |
 | `PANEL_AGENT_SERVICE` | unset | agent service name, e.g. `panel_agent`; unset means single-node |
 | `PANEL_AGENT_PORT` | `8080` | port the agents listen on |
-| `PANEL_MODE` | unset | `agent` runs this binary as a node agent instead of the panel |
+| `PANEL_AGENT_PUBLIC_KEY` | unset | raw standard base64 Ed25519 public key for agent requests; if unset, the agent checks legacy tokens using `PANEL_MODULE_SECRET` |
+| `PANEL_AGENT_PROBE_KEY` | unset | 32-byte hex key for registry probes; required with `PANEL_AGENT_PUBLIC_KEY`, derived from `PANEL_MODULE_SECRET` on legacy agents |
+| `PANEL_FIREWALL_TOKEN` | unset | firewall token for authenticating to the panel; falls back to derivation from `PANEL_MODULE_SECRET` |
+| `PANEL_MODE` | unset | `agent` runs the node agent, `firewall` runs the node firewall, and `node-credentials` reads the master secret from stdin, prints the three node credentials above, and exits |
 | `PANEL_UPDATE_CHECK` | on | `off` stops the panel from asking GitHub for new releases |
 | `PANEL_STACK_FILE` | unset | the installer's compose file, mounted into the panel: an update from the panel retags its image lines |
 | `PANEL_REGISTRY_KEY_FILE` | unset | path to a file with a 32-byte hex key for saved private registry tokens |
@@ -345,17 +347,12 @@ containers. So the same binary also runs as a node agent — a `global` service
 that reports its node and nothing else. The panel finds every replica through
 `tasks.<agent service>` and merges what they send.
 
-[stack.yml](stack.yml) already includes it. Two things it needs:
-
-- `PANEL_MODULE_SECRET` must be **the same fixed value** for the panel and the
-  agents (the per-start default cannot be shared), and
-- `PANEL_AGENT_SERVICE` on the panel must name the agent service.
+[stack.yml](stack.yml) already includes it. The panel needs a fixed `PANEL_MODULE_SECRET` and `PANEL_AGENT_SERVICE` set to the agent service name. The installer gives agents only `PANEL_AGENT_PUBLIC_KEY` to verify signed requests and `PANEL_AGENT_PROBE_KEY` to decrypt registry probes. For a manual deployment, run the same panel image in `PANEL_MODE=node-credentials` and pass the panel's master secret on stdin. Set the two agent variables from its output and remove `PANEL_MODULE_SECRET` from the agent service. If you leave the manual stack as supplied, the agents use the same fixed secret as the panel and authenticate with legacy tokens.
 
 Leave `PANEL_AGENT_SERVICE` unset on a single node and the panel reads its own
 socket, exactly as before — no agent to deploy.
 
-The built-in agent reads local Docker stats. Its endpoint stays on the
-overlay network and requires a token derived from the shared secret.
+The agent's endpoints for local Docker operations stay on the overlay network.
 
 ### Resource sizing
 

@@ -2,7 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -15,6 +20,7 @@ import (
 	"modularnost/internal/firewall"
 	"modularnost/internal/healthcheck"
 	"modularnost/internal/modules"
+	"modularnost/internal/nodecred"
 	"modularnost/internal/stackfile"
 	"modularnost/internal/store"
 	"modularnost/internal/updates"
@@ -84,16 +90,44 @@ func firewallMode(ctx context.Context, mode string) {
 		log.Print("firewall: the chain is gone")
 		return
 	}
-	secret, core := os.Getenv("PANEL_MODULE_SECRET"), os.Getenv("PANEL_CORE_URL")
-	if secret == "" || core == "" {
-		log.Fatal("PANEL_MODULE_SECRET and PANEL_CORE_URL are required in firewall mode")
+	token, core := firewallToken(), os.Getenv("PANEL_CORE_URL")
+	if token == "" || core == "" {
+		log.Fatal("PANEL_CORE_URL and either PANEL_FIREWALL_TOKEN or PANEL_MODULE_SECRET are required in firewall mode")
 	}
 	node := os.Getenv("PANEL_NODE")
 	if node == "" {
 		node, _ = os.Hostname()
 	}
 	log.Printf("modularnost %s: firewall for node %q, rules from %s", version, node, core)
-	firewall.Run(ctx, core, secret, node, 30*time.Second)
+	firewall.Run(ctx, core, token, node, 30*time.Second)
+}
+
+func firewallToken() string {
+	if token := os.Getenv("PANEL_FIREWALL_TOKEN"); token != "" {
+		return token
+	}
+	if secret := os.Getenv("PANEL_MODULE_SECRET"); secret != "" {
+		return firewall.Token(secret)
+	}
+	return ""
+}
+
+func writeNodeCredentials(in io.Reader, out io.Writer) error {
+	raw, err := io.ReadAll(in)
+	if err != nil {
+		return fmt.Errorf("read module secret: %w", err)
+	}
+	secret := strings.TrimRight(string(raw), "\n")
+	if secret == "" {
+		return errors.New("node-credentials requires a module secret on stdin")
+	}
+	publicKey := nodecred.AgentSigningKey(secret).Public().(ed25519.PublicKey)
+	_, err = fmt.Fprintf(out, "PANEL_AGENT_PUBLIC_KEY=%s\nPANEL_AGENT_PROBE_KEY=%x\nPANEL_FIREWALL_TOKEN=%s\n",
+		base64.RawStdEncoding.EncodeToString(publicKey), nodecred.AgentProbeKey(secret), nodecred.FirewallToken(secret))
+	if err != nil {
+		return fmt.Errorf("write node credentials: %w", err)
+	}
+	return nil
 }
 
 func main() {
@@ -103,10 +137,17 @@ func main() {
 		}
 		return
 	}
+	mode := os.Getenv("PANEL_MODE")
+	if mode == "node-credentials" {
+		if err := writeNodeCredentials(os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if mode := os.Getenv("PANEL_MODE"); mode == "firewall" || mode == "firewall-clear" {
+	if mode == "firewall" || mode == "firewall-clear" {
 		firewallMode(ctx, mode)
 		return
 	}
@@ -118,20 +159,20 @@ func main() {
 	defer dk.Close()
 
 	// Agent mode: the same binary, one per node, only reads container stats.
-	if os.Getenv("PANEL_MODE") == "agent" {
+	if mode == "agent" {
+		creds, err := agent.NewCredentials(os.Getenv("PANEL_MODULE_SECRET"), os.Getenv("PANEL_AGENT_PUBLIC_KEY"), os.Getenv("PANEL_AGENT_PROBE_KEY"))
+		if err != nil {
+			log.Fatal(err)
+		}
 		node := os.Getenv("PANEL_NODE")
 		if node == "" {
 			if node, err = dk.NodeName(ctx); err != nil {
 				log.Fatalf("node name: %v", err)
 			}
 		}
-		secret := os.Getenv("PANEL_MODULE_SECRET")
-		if secret == "" {
-			log.Fatal("PANEL_MODULE_SECRET is required in agent mode: the panel and its agents must share it")
-		}
 		addr := env("PANEL_ADDR", ":8080")
 		log.Printf("modularnost %s: agent for node %q listening on %s", version, node, addr)
-		if err := listenHTTP(ctx, addr, agent.Routes(secret, node, dk)); err != nil {
+		if err := listenHTTP(ctx, addr, agent.Routes(creds, node, dk)); err != nil {
 			log.Fatal(err)
 		}
 		return

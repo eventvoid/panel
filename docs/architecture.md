@@ -76,11 +76,7 @@ do.
 A module may be implemented in any language as long as it honours the HTTP
 contract. The core being written in Go does not constrain that.
 
-The **node agent** is not a module. Cluster-wide container stats need a reader
-on every node, and that reader must hold `docker.sock` — which modules never
-get. So the agent is the panel's own binary in `PANEL_MODE=agent`, deployed as a
-`global` service. Keep it that way: if a future feature needs the socket on
-every node, extend the agent rather than granting a module access.
+The **node agent** is not a module. Cluster-wide container stats need a reader on every node, and that reader must hold `docker.sock` — which modules never get. So the agent is the panel's own binary in `PANEL_MODE=agent`, deployed as a `global` service. Keep it that way: if a future feature needs the socket on every node, extend the agent rather than granting a module access. Installer-managed agents verify the panel's requests with a public signing key and decrypt registry probes with a dedicated key.
 
 ### 4. Traefik is configured through labels, not integrated directly
 
@@ -219,15 +215,7 @@ A fresh install left the swarm's ports (2377, 7946, 4789) on the public
 interface: `docker swarm init` listens everywhere, and nothing restricted it.
 The panel holds the cluster, so the host it starts on is not left that way.
 
-- **A service with the host's network.** `PANEL_MODE=firewall`, the panel's
-  binary, global, with `network: host` and `cap_add: NET_ADMIN` and no Docker
-  socket. A Swarm service cannot be privileged, and the host's `iptables` need
-  the host's network namespace. It is separate from the agent on purpose: the
-  agent reads the socket and is on the overlay; this one changes the host and
-  must not be. It listens on nothing, so the host gains no port: it asks the
-  panel at its public address (`PANEL_CORE_URL`, a host-network container is off
-  the overlay), authenticated with the module secret as the agents are, applies
-  what it is told and reports back.
+- **A service with the host's network.** `PANEL_MODE=firewall`, the panel's binary, global, with `network: host` and `cap_add: NET_ADMIN` and no Docker socket. A Swarm service cannot be privileged, and the host's `iptables` need the host's network namespace. It is separate from the agent on purpose: the agent reads the socket and is on the overlay; this one changes the host and must not be. It listens on nothing, so the host gains no port: it asks the panel at its public address (`PANEL_CORE_URL`, a host-network container is off the overlay), authenticates with a dedicated firewall token, applies what it is told and reports back.
 - **One mechanism, ours.** One chain, `MODULARNOST`, hooked into `INPUT`, rebuilt
   atomically with `iptables-restore` when the desired rules or the managed
   rules in the kernel change, for IPv4 and IPv6. Not `ufw`:
