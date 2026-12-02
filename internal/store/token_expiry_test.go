@@ -7,6 +7,37 @@ import (
 	"time"
 )
 
+func TestOpenBackfillsTokenExpiryKeys(t *testing.T) {
+	path := t.TempDir() + "/tokens.db"
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO users (id, username, password_hash, role) VALUES (1, 'ann', 'unused', 'admin')`); err != nil {
+		t.Fatal(err)
+	}
+	expires := time.Date(2001, 2, 3, 4, 5, 6, 123456789, time.UTC)
+	if _, err := db.Exec(`INSERT INTO api_tokens (user_id, name, token_hash, expires_at) VALUES (1, 'legacy', 'unused', ?)`, expires); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var key sql.NullString
+	if err := db.QueryRow(`SELECT expires_at_key FROM api_tokens WHERE name = 'legacy'`).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	if want := expires.Format(tokenExpiryKeyFormat); !key.Valid || key.String != want {
+		t.Fatalf("expiry key = %v, want %q", key, want)
+	}
+}
+
 func TestPurgeExpiredTokensUsesIndexAndPreservesLegacyTimes(t *testing.T) {
 	path := t.TempDir() + "/tokens.db"
 	old, err := sql.Open("sqlite", path)

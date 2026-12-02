@@ -46,8 +46,8 @@ func (s *Server) apiFindService(ctx context.Context, id string) (docker.Service,
 }
 
 func (s *Server) registerServiceActions(api huma.API) {
-	operator := huma.Middlewares{s.humaAuth(api, store.RoleOperator)}
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	operator := s.humaAuth(api, store.RoleOperator)
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "redeploy-service", Method: http.MethodPost, Path: "/api/v1/services/{id}/redeploy",
@@ -62,7 +62,9 @@ func (s *Server) registerServiceActions(api huma.API) {
 		me, _ := ctx.Value(ctxKey{}).(store.User)
 		finish, _ := s.DB.StartDeploy(store.DeployEvent{
 			ServiceName: sv.Name, StackName: sv.Stack, Source: "api", TriggeredBy: me.Username})
-		d, err := s.Docker.ForceUpdate(ctx, sv.ID, s.serviceRegistryAuth)
+		deployCtx, cancel := deployContext(ctx)
+		defer cancel()
+		d, err := s.Docker.ForceUpdate(deployCtx, sv.ID, s.serviceRegistryAuth)
 		finish(d.OldDigest, d.NewDigest, err)
 		logWarnings(d)
 		if err != nil {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -140,7 +139,7 @@ func (c *Client) deployStack(ctx context.Context, name, compose string, values m
 	if prune {
 		args = append(args, "--prune")
 	}
-	var env []string
+	var registryDir string
 	if auth != nil {
 		dir, err := os.MkdirTemp("", "panel-registry-")
 		if err != nil {
@@ -150,14 +149,10 @@ func (c *Client) deployStack(ctx context.Context, name, compose string, values m
 		if err := writeRegistryConfig(dir, auth); err != nil {
 			return "", err
 		}
-		env = registryEnv(os.Environ(), dir)
+		registryDir = dir
 		args = append(args, "--with-registry-auth")
 	}
-	cmd := exec.CommandContext(ctx, "docker", append(args, name)...)
-	cmd.Env = env
-	if len(variables) > 0 {
-		cmd.Env = append(cmd.Environ(), variables...)
-	}
+	cmd := dockerCommandWithEnv(ctx, registryDir, variables, append(args, name)...)
 	cmd.Stdin = strings.NewReader(compose)
 	out, err := cmd.CombinedOutput()
 	if len(variables) > 0 {

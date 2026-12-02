@@ -2,13 +2,102 @@ package store
 
 import (
 	"context"
+	"crypto/pbkdf2"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestOpenReportsNewerSchema(t *testing.T) {
+	path := t.TempDir() + "/panel.db"
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	files, err := migrations.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ahead := len(files) + 1
+	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", ahead)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if database, binary := db.SchemaVersions(); database != ahead || binary != len(files) {
+		t.Fatalf("schema versions = (%d, %d), want (%d, %d)", database, binary, ahead, len(files))
+	}
+}
+
+func TestOpenWaitsForMigrationWriteLock(t *testing.T) {
+	path := t.TempDir() + "/panel.db"
+	writer, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_txlock=immediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	tx, err := writer.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	opened := make(chan error, 1)
+	go func() {
+		db, err := Open(path)
+		if err == nil {
+			err = db.Close()
+		}
+		opened <- err
+	}()
+	select {
+	case err := <-opened:
+		t.Fatalf("Open returned before the write lock was released: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-opened; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConcurrentOpenOnNewDatabase(t *testing.T) {
+	for range 12 {
+		path := t.TempDir() + "/panel.db"
+		start := make(chan struct{})
+		opened := make(chan error, 2)
+		for range 2 {
+			go func() {
+				<-start
+				db, err := Open(path)
+				if err == nil {
+					err = db.Close()
+				}
+				opened <- err
+			}()
+		}
+		close(start)
+		for range 2 {
+			if err := <-opened; err != nil {
+				t.Error(err)
+			}
+		}
+	}
+}
 
 func TestFailedMigrationRollsBackSchema(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
@@ -22,7 +111,7 @@ func TestFailedMigrationRollsBackSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := migrate(db); err == nil || !strings.Contains(err.Error(), "0007_registries.sql") {
+	if err := (&DB{DB: db}).migrate(); err == nil || !strings.Contains(err.Error(), "0007_registries.sql") {
 		t.Fatalf("expected registry migration to fail on the duplicate column, got %v", err)
 	}
 
@@ -76,6 +165,53 @@ func TestDeploymentIndexUpgradesStackEnvironmentDatabase(t *testing.T) {
 	var index string
 	if err := db.QueryRow(`SELECT name FROM sqlite_schema WHERE name = 'deploy_events_successful_by_target'`).Scan(&index); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDeployHistoryPaging(t *testing.T) {
+	db, err := Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`INSERT INTO deploy_events (id, service_name, stack_name, trigger_source, status, started_at)
+		VALUES (1, 'app_web', 'app', 'api', 'success', '2026-01-01 10:00:00'),
+		       (2, '', 'app', 'api', 'success', '2026-01-01 10:01:00'),
+		       (3, 'worker', '', 'api', 'success', '2026-01-01 10:02:00'),
+		       (4, 'app_web', 'app', 'api', 'pending', '2026-01-01 09:59:00')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		beforeID int64
+		all      []int64
+		service  []int64
+	}{
+		{"no cursor", 0, []int64{4, 3}, []int64{4, 2}},
+		{"cursor in the middle", 3, []int64{2, 1}, []int64{2, 1}},
+		{"cursor at a service deploy", 2, []int64{1}, []int64{1}},
+		{"cursor past the end", 1, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := func(name string, rows []DeployEvent, err error, want []int64) {
+				t.Helper()
+				if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				ids := make([]int64, 0, len(rows))
+				for _, row := range rows {
+					ids = append(ids, row.ID)
+				}
+				if !slices.Equal(ids, want) {
+					t.Errorf("%s deploy IDs = %v, want %v", name, ids, want)
+				}
+			}
+			all, err := db.RecentDeploys(2, tc.beforeID)
+			check("all", all, err, tc.all)
+			service, err := db.DeploysFor("app_web", "app", 2, tc.beforeID)
+			check("service", service, err, tc.service)
+		})
 	}
 }
 
@@ -185,7 +321,7 @@ func TestWebhookAndDeployRoundtrip(t *testing.T) {
 
 	finish, _ := db.StartDeploy(DeployEvent{ServiceName: "app_web", Source: "webhook", Status: "pending"})
 	finish("sha256:old", "sha256:new", nil)
-	events, err := db.RecentDeploys(10)
+	events, err := db.RecentDeploys(10, 0)
 	if err != nil || len(events) != 1 || events[0].Status != "success" || events[0].NewDigest != "sha256:new" {
 		t.Fatalf("deploys: %v %+v", err, events)
 	}
@@ -198,6 +334,63 @@ func TestWebhookAndDeployRoundtrip(t *testing.T) {
 	}
 	if hooks, _ := db.Webhooks(); len(hooks) != 0 {
 		t.Fatalf("not deleted: %+v", hooks)
+	}
+}
+
+func TestStartDeployFailedInsertLeavesHistoryUnchanged(t *testing.T) {
+	db, err := Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`INSERT INTO deploy_events (id, stack_name, trigger_source, status)
+		VALUES (0, 'existing', 'api', 'pending');
+		CREATE TRIGGER reject_deploy BEFORE INSERT ON deploy_events
+		BEGIN SELECT RAISE(ABORT, 'deploy insert failed'); END;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := db.RecentDeploys(10, 0)
+	if err != nil || len(before) != 1 {
+		t.Fatalf("initial history: %v %+v", err, before)
+	}
+
+	finish, id := db.StartDeploy(DeployEvent{StackName: "shop", Source: "api"})
+	if id != 0 {
+		t.Errorf("failed insert returned event ID %d", id)
+	}
+	finish("", "sha256:new", nil)
+	after, err := db.RecentDeploys(10, 0)
+	if err != nil || len(after) != 1 || after[0] != before[0] {
+		t.Fatalf("history changed from %+v to %+v, error %v", before, after, err)
+	}
+}
+
+func TestStackDistinguishesNotFoundFromReadError(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		closed  bool
+		wantErr bool
+	}{
+		{name: "missing"},
+		{name: "closed database", closed: true, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := Open(t.TempDir() + "/test.db")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if tc.closed {
+				if err := db.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stack, found, err := db.Stack("shop")
+			if stack != (Stack{}) || found || (err != nil) != tc.wantErr {
+				t.Fatalf("Stack returned %+v, found=%t, error=%v, want error=%t", stack, found, err, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -222,6 +415,40 @@ func TestPasswordHashing(t *testing.T) {
 		if CheckPassword(bad, "x") {
 			t.Fatalf("garbage hash accepted: %q", bad)
 		}
+	}
+}
+
+func TestPasswordHashTestIterations(t *testing.T) {
+	hash, err := HashPassword("correct-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name string
+		hash string
+	}{
+		{name: "user", hash: hash},
+		{name: "unknown user", hash: dummyHash},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if !strings.HasPrefix(tt.hash, "pbkdf2-sha256$1000$") {
+				t.Error("hash does not record 1,000 PBKDF2-SHA256 iterations")
+			}
+		})
+	}
+}
+
+func TestPasswordHashProductionCompatibility(t *testing.T) {
+	const password = "correct-password"
+	salt := []byte("0123456789abcdef")
+	key, err := pbkdf2.Key(sha256.New, password, salt, 600_000, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b64 := base64.RawStdEncoding.EncodeToString
+	hash := fmt.Sprintf("pbkdf2-sha256$600000$%s$%s", b64(salt), b64(key))
+	if !CheckPassword(hash, password) {
+		t.Fatal("password rejected for a hash with 600,000 iterations")
 	}
 }
 

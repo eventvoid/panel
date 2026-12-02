@@ -7,20 +7,32 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
+    "happy-dom": "^21.0.4",
     "swagger-typescript-api": "^13.13.0",
     "typescript": "^7.0.2",
     "vite": "8.3.4",
     "vitest": "^5.0.4"
   },
   "dependencies": {
+    "@cfworker/json-schema": "^4.1.7",
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-yaml": "^6.1.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
     "@material/material-color-utilities": "^0.4.0",
     "@material/web": "^2.5.0",
     "@tanstack/react-query": "^5.104.2",
+    "codemirror": "^6.0.2",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-markdown": "^10.1.0",
     "react-router": "^8.4.0",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "yaml": "^2.9.1"
   },
   "scripts": {
     "gen:api": "swagger-typescript-api generate --path ../api/openapi.json --output src/api --name generated.ts --unwrap-response-data --enum-style union --silent",

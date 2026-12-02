@@ -10,10 +10,9 @@
 # Leave EMAIL empty to skip TLS and serve plain HTTP — for an internal network
 # where Let's Encrypt cannot reach the host.
 #
-# The host is firewalled: only SSH, 80 and 443 answer, and the swarm's own ports
-# only to the nodes of the cluster. What the host already listened on before the
-# install stays reachable (and is listed at the end). FIREWALL=off leaves the host
-# as it was; FIREWALL_ALLOW="10050/tcp,53/udp" keeps more ports reachable.
+# The standalone firewall keeps SSH, 80, 443 and existing listeners open.
+# Swarm ports are for cluster nodes and approved peers. FIREWALL_ALLOW opens extra ports.
+# Existing-swarm mode and FIREWALL=off leave the host firewall as it was.
 #
 # The screen gets one line per step; the chatty output of Docker goes to
 # /var/log/modularnost-install.log, and the tail of it is shown on failure.
@@ -24,6 +23,7 @@ EMAIL_GIVEN=${EMAIL+yes}
 EMAIL=${EMAIL:-}
 VERSION=${PANEL_VERSION:-latest}
 IMAGE=${PANEL_IMAGE:-ghcr.io/modularnost/panel:$VERSION}
+TRAEFIK_IMAGE=${TRAEFIK_IMAGE:-traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17}
 STACK=${PANEL_STACK:-panel}
 NET=${PANEL_NETWORK:-modularnost}
 CONFIG=${PANEL_CONFIG:-/etc/modularnost}
@@ -386,6 +386,11 @@ else
 fi
 
 PANEL_PORTS=
+PANEL_PORT_ENV=
+PANEL_CONFIG_ENV=
+if [ "$CONFIG" != /etc/modularnost ]; then
+	PANEL_CONFIG_ENV="      PANEL_CONFIG: \"$CONFIG\""
+fi
 PANEL_PLACEMENT='[node.role == manager]'
 PUBLICATION=
 ACME_VOLUME=
@@ -393,7 +398,7 @@ if [ "$MODE" = standalone ]; then
 cat >"$CONFIG/stack.yml" <<COMPOSE
 services:
   traefik:
-    image: traefik:v3
+    image: $TRAEFIK_IMAGE
     command:
       - --providers.swarm=true
       - --providers.swarm.network=$NET
@@ -427,6 +432,7 @@ $FW_NETWORK"
 ACME_VOLUME="  acme:"
 else
 	printf 'services:\n' >"$CONFIG/stack.yml"
+	PANEL_PORT_ENV="      PANEL_PORT: \"$PORT\""
 	PANEL_PORTS="    ports:
       - {target: 8080, published: $PORT, mode: host}"
 	PANEL_PLACEMENT="[node.id == $NODE_ID]"
@@ -446,6 +452,9 @@ cat >>"$CONFIG/stack.yml" <<COMPOSE
       PANEL_STACK_FILE: /config/stack.yml
       PANEL_REGISTRY_KEY_FILE: /config/registry-key
       PANEL_TRUSTED_PROXIES: "$NET_SUBNETS"
+      PANEL_INSTALL_MODE: "$MODE"
+$PANEL_PORT_ENV
+$PANEL_CONFIG_ENV
 $FW_PANEL_ENV
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -486,10 +495,9 @@ step "Deploying the panel from $IMAGE"
 run docker stack deploy --detach=true -c "$CONFIG/stack.yml" "$STACK"
 
 # --- Wait ---
-# Asked on this host with the domain pinned to localhost: it does not depend on
-# the record or on NAT hairpinning, and over https a valid certificate has to
-# have been issued before the answer comes — which is what "ready" means here.
-# wait_for_panel polls for up to $1 tries, two seconds apart.
+# Standalone pins the domain to loopback to bypass DNS and NAT hairpinning.
+# HTTPS still requires a valid certificate. Existing-swarm waits for the
+# service to settle and checks the published port directly on loopback.
 wait_for_panel() {
 	tries=$1
 	i=0
@@ -532,7 +540,7 @@ if [ "$FIREWALL" != off ]; then
 	done
 fi
 
-step "Waiting for the panel to answer (up to 3 minutes)"
+step "Waiting for the panel to answer (this can take several minutes)"
 READY=no
 ACME_FAILED=no
 if wait_for_panel 90; then READY=yes; fi
@@ -568,6 +576,9 @@ summary() {
 		printf '  Address   %shttp://%s:%s%s\n' "$BLUE" "$ADDRESS" "$PORT" "$OFF"
 	else
 		printf '  Address   %s%s://%s%s\n' "$BLUE" "$SCHEME" "$DOMAIN" "$OFF"
+	fi
+	if [ "$SCHEME" = http ]; then
+		warn "plain HTTP: passwords, session cookies and node tokens cross the network unencrypted; use this only on a trusted network"
 	fi
 	if [ "$FIREWALL" = off ]; then
 		echo "  Firewall  ${FW_NOTE:-off}"

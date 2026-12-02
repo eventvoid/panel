@@ -31,6 +31,7 @@ FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34
 RUN apk upgrade --no-cache \
     && apk add --no-cache docker-cli iptables ip6tables
 COPY --from=build /panel /healthcheck /
+COPY LICENSE NOTICE THIRD-PARTY.md /usr/share/doc/modularnost/
 ENV PANEL_DB=/data/modularnost.db
 VOLUME /data
 EXPOSE 8080

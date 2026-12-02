@@ -260,10 +260,17 @@ func decodeCatalog(body []byte) ([]CatalogEntry, error) {
 }
 
 func (e CatalogEntry) valid() bool {
-	if !docker.ValidName(e.ID) || strings.TrimSpace(e.Title) == "" || strings.TrimSpace(e.Summary) == "" ||
-		strings.TrimSpace(e.Maintainer) == "" || !catalogHTTPS(e.SourceURL) || (e.DocsURL != "" && !catalogHTTPS(e.DocsURL)) ||
-		e.Requires.Contract < 1 || (e.Requires.MinPanelVersion != "" && !catalogVersion.MatchString(e.Requires.MinPanelVersion)) ||
-		e.Permissions == nil {
+	return e.validMetadata() && e.validPermissions() && e.validScreenshots() && e.Install.valid()
+}
+
+func (e CatalogEntry) validMetadata() bool {
+	return docker.ValidName(e.ID) && strings.TrimSpace(e.Title) != "" && strings.TrimSpace(e.Summary) != "" &&
+		strings.TrimSpace(e.Maintainer) != "" && catalogHTTPS(e.SourceURL) && (e.DocsURL == "" || catalogHTTPS(e.DocsURL)) &&
+		e.Requires.Contract >= 1 && (e.Requires.MinPanelVersion == "" || catalogVersion.MatchString(e.Requires.MinPanelVersion))
+}
+
+func (e CatalogEntry) validPermissions() bool {
+	if e.Permissions == nil {
 		return false
 	}
 	permissions := make(map[string]bool, len(e.Permissions))
@@ -273,28 +280,40 @@ func (e CatalogEntry) valid() bool {
 		}
 		permissions[permission] = true
 	}
+	return true
+}
+
+func (e CatalogEntry) validScreenshots() bool {
 	for _, shot := range e.Screenshots {
 		file, ok := strings.CutPrefix(shot.Path, "screenshots/"+e.ID+"/")
 		if !ok || !catalogShot.MatchString(file) || strings.TrimSpace(shot.Alt) == "" {
 			return false
 		}
 	}
-	i := e.Install
+	return true
+}
+
+func (i CatalogInstall) valid() bool {
 	switch i.Kind {
 	case "manual":
 		return catalogHTTPS(i.InstructionsURL) && i.Image == "" && i.Version == "" && i.Port == 0 && i.DataVolume == nil
 	case CatalogSwarmStack:
-		_, err := reference.Parse(i.Image)
-		return err == nil && catalogImage.MatchString(i.Image) && catalogVersion.MatchString(i.Version) &&
-			i.Port == 0 && i.DataVolume == nil && i.InstructionsURL == ""
+		return i.validImageVersion() && i.Port == 0 && i.DataVolume == nil && i.InstructionsURL == ""
 	case "swarm_service":
-		_, err := reference.Parse(i.Image)
-		return err == nil && catalogImage.MatchString(i.Image) && catalogVersion.MatchString(i.Version) &&
-			i.Port >= 0 && i.Port <= 65535 && i.InstructionsURL == "" &&
-			(i.DataVolume == nil || catalogMount.MatchString(i.DataVolume.MountPath))
+		return i.validImageVersion() && i.validServiceOptions()
 	default:
 		return catalogInstallKind.MatchString(i.Kind)
 	}
+}
+
+func (i CatalogInstall) validImageVersion() bool {
+	_, err := reference.Parse(i.Image)
+	return err == nil && catalogImage.MatchString(i.Image) && catalogVersion.MatchString(i.Version)
+}
+
+func (i CatalogInstall) validServiceOptions() bool {
+	return i.Port >= 0 && i.Port <= 65535 && i.InstructionsURL == "" &&
+		(i.DataVolume == nil || catalogMount.MatchString(i.DataVolume.MountPath))
 }
 
 func catalogHTTPS(raw string) bool {

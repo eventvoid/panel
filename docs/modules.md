@@ -54,7 +54,7 @@ the Modules page — the reason is printed there instead of the `ok` status.
 | `panel.module` | `true` | required, or the module stays invisible |
 | `panel.module.name` | `hello` | the name of the module; changing it changes the token too |
 | `panel.module.version` | `0.1.0` | display only |
-| `panel.module.port` | `8080` | optional, defaults to 8080 |
+| `panel.module.port` | `8080` | optional decimal number from 1 to 65535 without signs, spaces or leading zeros (default 8080) |
 
 The core connects to `http://<swarm service name>:<port>`, resolved by Swarm's
 DNS. Don't publish that port — from the outside the module is reachable only
@@ -73,7 +73,7 @@ with a new secret. Keep the latest one and use it to call back.
   "name": "hello",
   "version": "0.1.0",
   "contributions": [
-    {"slot": "nav", "title": "Hello", "path": "/", "role": "viewer"}
+    {"slot": "nav", "title": "Hello", "path": "/", "role": "operator"}
   ],
   "permissions": ["service:read", "service:update"]
 }
@@ -149,11 +149,7 @@ URL and asks again when it changes.
 The panel parses and encodes these parameters before forwarding them. Repeated
 values are preserved, and invalid query syntax returns HTTP 400.
 
-`ui` is the version of the vocabulary: `1`. A block the panel does not know is
-shown as unsupported and the rest of the page still draws, so a module may use
-blocks of a newer panel on an older one. Text is only text: no HTML, no styles,
-no scripts. A document is refused over 1 MiB, 200 blocks, 8 series in a chart or
-2000 points in a series.
+`ui` is the version of the vocabulary: `1`. A block the panel does not know is shown as unsupported and the rest of the page still draws, so a module may use blocks of a newer panel on an older one. Text is only text: no HTML, no styles, no scripts. A document is refused over 1 MiB, 200 blocks, 8 series in a chart or 2000 points in a series. A manifest is refused over 64 KiB.
 
 | Block | Fields |
 | --- | --- |
@@ -302,24 +298,15 @@ when the image uses the approved host.
  "net_rx":123456,"net_tx":654321,"block_read":789,"block_write":456}
 ```
 
-`cpu` is percent of one core, the way `docker stats` reports it, so a busy
-4-core replica reads above 100. `mem` excludes page cache. `mem_limit` is 0 when
-the service sets no limit, and the node's total memory otherwise.
+`cpu` is percent of one core, the way `docker stats` reports it, so a busy 4-core replica reads above 100. `mem` excludes page cache. `mem_limit` is the memory limit Docker reports in bytes. For a container without a memory limit, Docker reports the node's total memory.
 
 `net_rx`/`net_tx` and `block_read`/`block_write` are cumulative bytes since the
 container started. Calculate a rate from two samples; a restarted container
 resets its counters.
 
-`node` is the node the replica runs on. A node whose agent cannot be reached
-comes back as a single row with `err` set instead of numbers — render it, do not
-drop it, or a broken node looks like an idle one. On a single-node install
-without agents every row carries that node's own name.
+`node` is the node the replica runs on. A node whose agent cannot be reached comes back as a single row with `err` set instead of numbers — render it, do not drop it, or a broken node looks like an idle one. On a single-node install without agents every row carries that node's own name. The optional `partial` field is `true` on error rows for failed agent discovery or unresponsive nodes.
 
-Responses are JSON. Errors:
-
-- **401** — no token, a bad token, or the module's service is gone from the
-  cluster;
-- **403** — valid token, but the permission isn't declared in the manifest.
+Successful module API responses with a body use JSON. `/internal/*` errors use the HTTP status code and a newline-terminated plain text message (`Content-Type: text/plain; charset=utf-8`). Use the status code to handle failures. `401` means a missing or invalid token or a module service missing from the cluster. For an authenticated module, `403` can mean a required permission is absent from the manifest, awaits approval, or is refused because the module tried to change the image of a service it did not create.
 
 Add `?service=<name>` to `/internal/stats` when you only care about one
 service. The panel then samples that service alone instead of opening a stats
@@ -328,8 +315,7 @@ difference between a fast page and a slow one. Each call takes about a second
 either way: CPU percent needs two samples to produce a delta, so poll on a
 timer, do not block your page render on it.
 
-Ask for the minimum. The list is visible on the Modules page, and it's what a
-cluster admin will judge your module by before installing it.
+A module installed outside the catalog can use only permissions that its current manifest requests and an administrator has approved for its module name. Its pages and navigation are available while permissions are pending. On the Modules page, **Approve** saves the full set currently requested and **Revoke** clears the approval. Catalog modules use the permissions pinned at installation. Request only the permissions the module needs so administrators can assess them before installing it.
 
 ## Gotchas
 

@@ -21,7 +21,7 @@ type apiUpdateRollbackStarted struct {
 type updateRollbackStartedOutput struct{ Body apiUpdateRollbackStarted }
 
 func (s *Server) registerUpdateRollback(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "rollback-update", Method: http.MethodPost, Path: "/api/v1/updates/rollback",
@@ -63,6 +63,8 @@ func (s *Server) registerUpdateRollback(api huma.API) {
 		}
 
 		me, _ := ctx.Value(ctxKey{}).(store.User)
+		deployCtx, cancel := deployContext(ctx)
+		defer cancel()
 
 		// Agents first, and synchronously: a failure here leaves the panel alone.
 		if s.AgentService != "" {
@@ -72,7 +74,7 @@ func (s *Server) registerUpdateRollback(api huma.API) {
 			}
 			if agentImage != "" {
 				finish, _ := s.DB.StartDeploy(store.DeployEvent{ServiceName: s.AgentService, Source: "rollback", TriggeredBy: me.Username})
-				d, err := s.Docker.Rollback(ctx, s.AgentService, agentImage)
+				d, err := s.Docker.Rollback(deployCtx, s.AgentService, agentImage)
 				finish(d.OldDigest, d.NewDigest, err)
 				logWarnings(d)
 				if err != nil {
@@ -84,7 +86,7 @@ func (s *Server) registerUpdateRollback(api huma.API) {
 		attempt.PreviousStart = rollout.StartedAt
 		attempt.RequestedAt = time.Now()
 		attempt.Failed = false
-		if err := s.DB.SavePanelUpdate(ctx, *attempt); err != nil {
+		if err := s.DB.SavePanelUpdate(deployCtx, *attempt); err != nil {
 			log.Printf("record rollback start: %v", err)
 		}
 
@@ -93,7 +95,9 @@ func (s *Server) registerUpdateRollback(api huma.API) {
 			defer s.updating.Store(false)
 			time.Sleep(panelUpdateDelay)
 			finish, _ := s.DB.StartDeploy(store.DeployEvent{ServiceName: self.Service, Source: "rollback", TriggeredBy: me.Username})
-			d, err := s.Docker.Rollback(context.Background(), self.Service, attempt.OriginalImage)
+			deployCtx, cancel := deployContext(ctx)
+			defer cancel()
+			d, err := s.Docker.Rollback(deployCtx, self.Service, attempt.OriginalImage)
 			finish(d.OldDigest, d.NewDigest, err)
 			logWarnings(d)
 			if err != nil {

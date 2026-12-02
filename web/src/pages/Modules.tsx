@@ -52,6 +52,11 @@ export function InstalledModules() {
     mutationFn: (name: string) => call(api.uninstallModule(name)),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["modules"] }),
   });
+  const changePermissions = useMutation({
+    mutationFn: ({ name, approve }: { name: string; approve: boolean }) =>
+      approve ? call(api.approveModulePermissions(name, {})) : call(api.revokeModulePermissions(name)),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["modules"] }),
+  });
 
   if (modules.isPending) return <p role="status">Loading installed modules…</p>;
   if (modules.isError && (modules.data === undefined || !retryableQueryError(modules.error))) {
@@ -62,6 +67,7 @@ export function InstalledModules() {
     <>
       <RefreshWarning error={modules.error} />
       {uninstall.isError && <p className="error" role="alert">{uninstall.error.message}</p>}
+      {changePermissions.isError && <p className="error" role="alert">{changePermissions.error.message}</p>}
       {modules.data.length === 0 ? (
         <div className="module-card module-empty">
           <h2>No installed modules</h2>
@@ -85,6 +91,12 @@ export function InstalledModules() {
                 </header>
                 {!m.ok && <p className={m.state === "starting" ? "muted" : "error"}>{issue}</p>}
                 {summary ? <p>{summary}</p> : serviceTabs && <p>Service tabs: {serviceTabs}</p>}
+                {m.pending_permissions.length > 0 && (
+                  <p>Permissions waiting for approval: {m.pending_permissions.map(permissionDescription).join(", ")}</p>
+                )}
+                {m.approved_permissions.length > 0 && (
+                  <p>Approved permissions: {m.approved_permissions.map(permissionDescription).join(", ")}</p>
+                )}
                 <details className="module-details">
                   <summary><Icon name="chevron_right" size={18} />Module details</summary>
                   <dl>
@@ -94,8 +106,8 @@ export function InstalledModules() {
                     </>}
                     <dt>Swarm service</dt>
                     <dd><Link to={service}><code>{m.service}</code></Link></dd>
-                    <dt>Permissions</dt>
-                    <dd>{m.permissions.map(permissionDescription).join(", ") || "None"}</dd>
+                    <dt>Requested permissions</dt>
+                    <dd>{m.requested_permissions.map(permissionDescription).join(", ") || "None"}</dd>
                     {summary && serviceTabs && <>
                       <dt>Service tabs</dt>
                       <dd>{serviceTabs}</dd>
@@ -106,6 +118,33 @@ export function InstalledModules() {
                   <footer className="module-actions">
                     {nav && <LinkButton to={modulePath(m.name, nav.path)}>Open {nav.title}</LinkButton>}
                     {!m.ok && <LinkButton variant="tonal" to={`${service}/logs`}>View service logs</LinkButton>}
+                    {admin && !m.catalog_managed && m.pending_permissions.length > 0 && (
+                      <Button
+                        variant="tonal"
+                        aria-label={`Approve permissions for ${title}`}
+                        disabled={changePermissions.isPending}
+                        onClick={() => changePermissions.mutate({ name: m.name, approve: true })}
+                      >
+                        Approve
+                      </Button>
+                    )}
+                    {admin && !m.catalog_managed && m.approved_permissions.length > 0 && (
+                      <Button
+                        variant="text"
+                        aria-label={`Revoke permissions for ${title}`}
+                        disabled={changePermissions.isPending}
+                        onClick={async () => {
+                          if (await confirm({
+                            title: `Revoke permissions for ${title}?`,
+                            message: "The module will lose access to its approved permissions.",
+                            action: "Revoke",
+                            danger: true,
+                          })) changePermissions.mutate({ name: m.name, approve: false });
+                        }}
+                      >
+                        Revoke
+                      </Button>
+                    )}
                     {admin && (
                       <Button
                         variant="text"

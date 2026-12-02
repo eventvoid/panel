@@ -56,8 +56,8 @@ func (s *Server) lockStack(name string) func() {
 }
 
 func (s *Server) registerStackActions(api huma.API) {
-	operator := huma.Middlewares{s.humaAuth(api, store.RoleOperator)}
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	operator := s.humaAuth(api, store.RoleOperator)
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "deploy-stack", Method: http.MethodPut, Path: "/api/v1/stacks/{name}",
@@ -74,7 +74,10 @@ func (s *Server) registerStackActions(api huma.API) {
 			return nil, problem(http.StatusUnprocessableEntity, "invalid_input", "compose: the file is empty")
 		}
 		defer s.lockStack(in.Name)()
-		stored, _ := s.DB.Stack(in.Name)
+		stored, _, err := s.DB.Stack(in.Name)
+		if err != nil {
+			return nil, backendProblem(http.StatusInternalServerError, "internal", err)
+		}
 		stored.Name, stored.Compose = in.Name, in.Body.Compose
 		if in.Body.Environment != nil {
 			stored.Environment = *in.Body.Environment
@@ -94,7 +97,9 @@ func (s *Server) registerStackActions(api huma.API) {
 		stored.UpdatedBy = me.Username
 		finish, _ := s.DB.StartDeploy(store.DeployEvent{
 			StackName: in.Name, Source: "api", TriggeredBy: me.Username})
-		out, err := s.Docker.DeployStack(ctx, stored.Name, stored.Compose, values, auth)
+		deployCtx, cancel := deployContext(ctx)
+		defer cancel()
+		out, err := s.Docker.DeployStack(deployCtx, stored.Name, stored.Compose, values, auth)
 		finish("", "", err)
 		if err != nil {
 			return nil, backendProblem(http.StatusBadGateway, "deploy_failed", err)
@@ -113,25 +118,30 @@ func (s *Server) registerStackActions(api huma.API) {
 		Name string `path:"name"`
 	}) (*stackResultOutput, error) {
 		defer s.lockStack(in.Name)()
+		st, ok, err := s.DB.Stack(in.Name)
+		if err != nil {
+			return nil, backendProblem(http.StatusInternalServerError, "internal", err)
+		}
 		me, _ := ctx.Value(ctxKey{}).(store.User)
 		finish, _ := s.DB.StartDeploy(store.DeployEvent{
 			StackName: in.Name, Source: "api", TriggeredBy: me.Username})
+		deployCtx, cancel := deployContext(ctx)
+		defer cancel()
 
 		var out string
-		var err error
-		if st, ok := s.DB.Stack(in.Name); ok {
+		if ok {
 			auth, authErr := s.registryCredentials(st.RegistryHost)
 			err = authErr
 			if err == nil {
 				var values map[string]string
 				values, err = docker.ParseStackEnvironment(st.Environment)
 				if err == nil {
-					out, err = s.Docker.DeployStack(ctx, in.Name, st.Compose, values, auth)
+					out, err = s.Docker.DeployStack(deployCtx, in.Name, st.Compose, values, auth)
 				}
 			}
 		} else {
 			var done []docker.Deploy
-			done, err = s.Docker.RedeployStack(ctx, in.Name, s.serviceRegistryAuth)
+			done, err = s.Docker.RedeployStack(deployCtx, in.Name, s.serviceRegistryAuth)
 			logWarnings(done...)
 		}
 		finish("", "", err)
@@ -157,7 +167,10 @@ func (s *Server) registerStackActions(api huma.API) {
 		for _, sv := range svcs {
 			live = live || sv.Stack == in.Name
 		}
-		_, stored := s.DB.Stack(in.Name)
+		_, stored, err := s.DB.Stack(in.Name)
+		if err != nil {
+			return nil, backendProblem(http.StatusInternalServerError, "internal", err)
+		}
 		if !live && !stored {
 			return nil, problem(http.StatusNotFound, "not_found", "no such stack")
 		}

@@ -51,7 +51,7 @@ func (s *Server) registerLogs(api huma.API, viewer huma.Middlewares) {
 	})
 
 	// A stream cannot change its status once it has started, so a failure
-	// before the first line arrives as a "problem" event, then the stream ends.
+	// arrives as a "problem" event, then the stream ends.
 	sse.Register(api, huma.Operation{
 		OperationID: "stream-service-logs", Method: http.MethodGet, Path: "/api/v1/services/{id}/logs",
 		Summary: "Follow a service's logs, or one replica's", Middlewares: viewer, Security: signedIn,
@@ -76,13 +76,17 @@ func (s *Server) registerLogs(api huma.API, viewer huma.Middlewares) {
 			}
 			return
 		}
-		lines, err := s.Docker.Logs(ctx, sv.ID, in.Task, in.Tail)
+		events, err := s.Docker.Logs(ctx, sv.ID, in.Task, in.Tail)
 		if err != nil {
 			fail("docker_error", backendMessage("docker_error", err))
 			return
 		}
-		for line := range lines {
-			if send.Data(apiLogLine{Text: line}) != nil {
+		for event := range events {
+			if event.Err != nil {
+				fail("docker_error", backendMessage("docker_error", event.Err))
+				return
+			}
+			if send.Data(apiLogLine{Text: event.Text}) != nil {
 				return
 			}
 		}
