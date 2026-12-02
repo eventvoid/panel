@@ -3,12 +3,14 @@ package docker
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,8 +29,8 @@ const stackLabel = "com.docker.stack.namespace"
 
 type Client struct{ api *client.Client }
 
-func New() (*Client, error) {
-	c, err := client.New(client.FromEnv)
+func New(opts ...client.Opt) (*Client, error) {
+	c, err := client.New(append([]client.Opt{client.FromEnv}, opts...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -291,10 +293,11 @@ func (c *Client) DistributionInspect(ctx context.Context, image, auth string) (r
 	return res.DistributionInspect, err
 }
 
-// updateSpec applies change to the service's spec; img is the image without
-// its digest pin.
+// RegistryAuth returns encoded registry credentials for an image and its service labels.
 type RegistryAuth func(image string, labels map[string]string) (string, error)
 
+// updateSpec applies change to the service's spec. It passes the image without
+// its digest pin to change.
 func (c *Client) updateSpec(ctx context.Context, nameOrID string, auth RegistryAuth, change func(spec *swarm.ServiceSpec, img string)) (Deploy, error) {
 	var d Deploy
 	// Swarm bumps the service version itself while tasks converge, and then
@@ -355,7 +358,8 @@ func (c *Client) SetLabels(ctx context.Context, nameOrID string, labels map[stri
 	return err
 }
 
-// RedeployStack force-updates every service in a stack.
+// RedeployStack attempts every service in a stack even if individual updates
+// fail. Its caller controls cancellation and the deadline.
 func (c *Client) RedeployStack(ctx context.Context, stack string, auth RegistryAuth) ([]Deploy, error) {
 	list, err := c.stackServices(ctx, stack)
 	if err != nil {
@@ -364,7 +368,6 @@ func (c *Client) RedeployStack(ctx context.Context, stack string, auth RegistryA
 	if len(list) == 0 {
 		return nil, fmt.Errorf("stack %q not found", stack)
 	}
-	// Keep going on failure so the stack is not left half-redeployed.
 	var done []Deploy
 	var errs []error
 	for _, s := range list {
@@ -475,9 +478,14 @@ func (c *Client) slotMap(ctx context.Context, serviceID string) (map[string]int,
 	return m, nil
 }
 
+type LogEvent struct {
+	Text string
+	Err  error
+}
+
 // Logs streams a service's logs, or one replica's when taskID is set.
-// The returned channel closes when ctx is cancelled or the stream ends.
-func (c *Client) Logs(ctx context.Context, serviceID, taskID string, tail int) (<-chan string, error) {
+// A read failure is sent as the final event before the channel closes.
+func (c *Client) Logs(ctx context.Context, serviceID, taskID string, tail int) (<-chan LogEvent, error) {
 	opts := client.ServiceLogsOptions{
 		ShowStdout: true, ShowStderr: true, Follow: true,
 		Timestamps: true, Tail: strconv.Itoa(tail),
@@ -505,9 +513,9 @@ func (c *Client) Logs(ctx context.Context, serviceID, taskID string, tail int) (
 		return nil, err
 	}
 
-	lines := make(chan string, 64)
+	events := make(chan LogEvent, 64)
 	go func() {
-		defer close(lines)
+		defer close(events)
 		defer rc.Close()
 		// The stream is multiplexed (stdout/stderr); demux it into a single pipe.
 		pr, pw := io.Pipe()
@@ -516,17 +524,47 @@ func (c *Client) Logs(ctx context.Context, serviceID, taskID string, tail int) (
 			_, err := stdcopy.StdCopy(pw, pw, rc)
 			pw.CloseWithError(err)
 		}()
-		sc := bufio.NewScanner(pr)
-		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-		for sc.Scan() {
-			select {
-			case lines <- withSlot(sc.Text(), slotByTask):
-			case <-ctx.Done():
-				return
+		const maxLineBytes = 1 << 20
+		const readLimit = maxLineBytes + len("\r\n")
+		reader := bufio.NewReaderSize(pr, 64*1024)
+		var prefix []byte
+		for {
+			line, err := reader.ReadSlice('\n')
+			if len(prefix) > 0 || err == bufio.ErrBufferFull {
+				prefix = append(prefix, line[:min(len(line), readLimit-len(prefix))]...)
+				if err == bufio.ErrBufferFull && len(prefix) < readLimit {
+					continue
+				}
+				line, prefix = prefix, prefix[:0]
 			}
+			if len(line) > 0 {
+				line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+				text := withSlot(string(line[:min(len(line), maxLineBytes)]), slotByTask)
+				if len(line) > maxLineBytes {
+					text += " [line truncated]"
+				}
+				select {
+				case events <- LogEvent{Text: text}:
+				case <-ctx.Done():
+					return
+				}
+			}
+			for err == bufio.ErrBufferFull {
+				_, err = reader.ReadSlice('\n')
+			}
+			if err == nil {
+				continue
+			}
+			if ctx.Err() == nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe) && !errors.Is(err, net.ErrClosed) {
+				select {
+				case events <- LogEvent{Err: fmt.Errorf("read Docker logs: %w", err)}:
+				case <-ctx.Done():
+				}
+			}
+			return
 		}
 	}()
-	return lines, nil
+	return events, nil
 }
 
 // TaskStats is a point-in-time sample for one replica.
@@ -537,12 +575,13 @@ type TaskStats struct {
 	Slot       int     `json:"slot"`
 	CPU        float64 `json:"cpu"`         // percent of one core, same as docker stats
 	Mem        uint64  `json:"mem"`         // bytes
-	MemLimit   uint64  `json:"mem_limit"`   // bytes, 0 when no limit is set
+	MemLimit   uint64  `json:"mem_limit"`   // Docker-reported bytes, node total when unlimited
 	NetRX      uint64  `json:"net_rx"`      // cumulative received bytes
 	NetTX      uint64  `json:"net_tx"`      // cumulative transmitted bytes
 	BlockRead  uint64  `json:"block_read"`  // cumulative bytes read from block devices
 	BlockWrite uint64  `json:"block_write"` // cumulative bytes written to block devices
 	Err        string  `json:"err,omitempty"`
+	Partial    bool    `json:"partial,omitempty"`
 }
 
 const maxContainerStatsStreams = 16

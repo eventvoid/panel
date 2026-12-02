@@ -1,8 +1,6 @@
-// Package firewall is the host firewall of a node (ADR 9). The panel's binary
-// runs as a global service with the host's network and NET_ADMIN, listens on
-// nothing, and keeps one chain of its own in sync with what the panel says:
-// SSH, the ports that are allowed, and the addresses of the cluster's nodes for
-// the swarm's own ports. Everything else that reaches the host is dropped.
+// Package firewall manages a node's firewall from a global service (ADR 9).
+// It keeps two chains in sync with the panel: MODULARNOST for host traffic and
+// MODULARNOST-FWD for Docker-published ports.
 package firewall
 
 import (
@@ -19,6 +17,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -115,10 +114,9 @@ func (s Spec) Validate() error {
 	return nil
 }
 
-// Rules is the input of iptables-restore --noflush for the filter table, for
-// IPv4 or IPv6. The chain is rebuilt whole, atomically, so a node is never
-// between two rule sets. SSH is always allowed, whatever the spec says: the one
-// mistake that cannot be undone from the panel is a host nobody can reach.
+// Rules generates iptables-restore --noflush input to rebuild both chains
+// atomically for the selected IP family. It always allows SSH on the host
+// to preserve access if the panel sends an incomplete spec.
 func Rules(s Spec, v6 bool) string {
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
@@ -245,24 +243,39 @@ func Apply(ctx context.Context, s Spec) error {
 
 func apply(ctx context.Context, s Spec, run runner) error {
 	var state ruleState
-	return state.reconcile(ctx, s, run, nil)
+	_, err := state.reconcile(ctx, s, run, nil, kernelIPv6Disabled)
+	return err
 }
 
 type ruleState struct {
 	v4, v6 familyState
 }
 
-func (r *ruleState) reconcile(ctx context.Context, s Spec, run runner, read func(context.Context, string) string) error {
+func (r *ruleState) reconcile(ctx context.Context, s Spec, run runner, read func(context.Context, string) string, ipv6Disabled func() bool) (ipv6Err, err error) {
 	if err := s.Validate(); err != nil {
-		return err
+		return nil, err
 	}
 	if err := r.v4.reconcile(ctx, run, read, "iptables", false, Rules(s, false)); err != nil {
-		return err
+		return nil, err
 	}
-	if err := r.v6.reconcile(ctx, run, read, "ip6tables", true, Rules(s, true)); err != nil {
+	if err := r.v6.reconcile(ctx, run, read, "ip6tables", true, Rules(s, true)); err != nil &&
+		!errors.Is(err, exec.ErrNotFound) && !ipv6Disabled() {
 		log.Printf("firewall: IPv6 not applied: %v", err)
+		return err, nil
 	}
-	return nil
+	return nil, nil
+}
+
+func kernelIPv6Disabled() bool {
+	if value, err := os.ReadFile("/sys/module/ipv6/parameters/disable"); err == nil && strings.TrimSpace(string(value)) == "1" {
+		return true
+	}
+	if _, err := os.Stat("/proc/net/if_inet6"); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	// Confirm procfs has network entries before inferring kernel support.
+	_, err := os.Stat("/proc/net/dev")
+	return err == nil
 }
 
 type familyState struct {
@@ -329,13 +342,25 @@ func family(ctx context.Context, run runner, bin string, v6 bool, rules string) 
 	}
 	if run(ctx, "", bin, "-C", userChain, "-j", ForwardChain) != nil {
 		if err := run(ctx, "", bin, "-I", userChain, "1", "-j", ForwardChain); err != nil {
-			if v6 {
-				return nil // Docker does not publish over IPv6 unless told to
+			if !v6 {
+				return err
 			}
-			return err
+			// Docker may omit DOCKER-USER entirely for IPv6.
+			checkErr := run(ctx, "", bin, "-S", userChain)
+			if !chainMissing(checkErr) {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+func chainMissing(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "No chain") || strings.Contains(msg, "does not exist")
 }
 
 // Clear takes the chain away, for an uninstall.
@@ -354,7 +379,7 @@ func clearWith(ctx context.Context, run runner) error {
 				}
 			}
 			_ = run(ctx, "", bin, "-F", c.chain)
-			if err := run(ctx, "", bin, "-X", c.chain); err != nil && !strings.Contains(err.Error(), "No chain") && !strings.Contains(err.Error(), "does not exist") {
+			if err := run(ctx, "", bin, "-X", c.chain); err != nil && !chainMissing(err) {
 				errs = append(errs, err)
 			}
 		}
@@ -364,10 +389,11 @@ func clearWith(ctx context.Context, run runner) error {
 
 // Status is what a node reports back after it applied a spec.
 type Status struct {
-	Node  string `json:"node"`
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
-	Sig   string `json:"sig"`
+	Node      string `json:"node"`
+	OK        bool   `json:"ok"`
+	Error     string `json:"error,omitempty"`
+	IPv6Error string `json:"ipv6_error,omitempty"`
+	Sig       string `json:"sig"`
 }
 
 // Sig is a short fingerprint of a spec, to tell "same as before" cheaply.
@@ -376,29 +402,35 @@ func (s Spec) Sig() string {
 	return hex.EncodeToString(sum[:6])
 }
 
+const CoreRequestTimeout = 15 * time.Second
+
 // Run is the firewall service: ask the panel what to allow, apply it, say what
 // happened, and do it again. The panel being away leaves the last rules in
 // place, which is the safe side of that.
 func Run(ctx context.Context, coreURL, secret, node string, every time.Duration) {
-	c := &http.Client{Timeout: 15 * time.Second}
+	c := &http.Client{Timeout: CoreRequestTimeout}
 	var rules ruleState
-	var lastSig, lastErr string
+	var lastSig, lastErr, lastIPv6Err string
 	for {
 		spec, err := fetch(ctx, c, coreURL, secret, node)
+		var ipv6Err error
 		if err == nil {
-			err = rules.reconcile(ctx, spec, execRun, readManagedRules)
+			ipv6Err, err = rules.reconcile(ctx, spec, execRun, readManagedRules, kernelIPv6Disabled)
 		}
 		st := Status{Node: node, OK: err == nil, Sig: spec.Sig()}
 		if err != nil {
 			st.Error = err.Error()
 		}
+		if ipv6Err != nil {
+			st.IPv6Error = ipv6Err.Error()
+		}
 		switch {
 		case err != nil && err.Error() != lastErr:
 			log.Printf("firewall: %v", err)
-		case err == nil && st.Sig != lastSig:
+		case err == nil && ipv6Err == nil && (st.Sig != lastSig || lastIPv6Err != ""):
 			log.Printf("firewall: applied %d allowed, %d ssh, %d peers (%s)", len(spec.Allow), len(spec.SSH), len(spec.Peers), st.Sig)
 		}
-		lastSig, lastErr = st.Sig, st.Error
+		lastSig, lastErr, lastIPv6Err = st.Sig, st.Error, st.IPv6Error
 		report(ctx, c, coreURL, secret, st)
 
 		select {

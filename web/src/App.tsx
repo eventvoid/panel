@@ -28,7 +28,7 @@ const Networks = lazy(() => import("./pages/Networks").then((page) => ({ default
 const NetworkDetail = lazy(() => import("./pages/Networks").then((page) => ({ default: page.NetworkDetail })));
 const NetworkNew = lazy(() => import("./pages/Networks").then((page) => ({ default: page.NetworkNew })));
 const Volumes = lazy(() => import("./pages/Volumes").then((page) => ({ default: page.Volumes })));
-const VolumeDetail = lazy(() => import("./pages/Volumes").then((page) => ({ default: page.VolumeDetail })));
+const VolumeDetail = lazy(() => import("./pages/VolumeDetail").then((page) => ({ default: page.VolumeDetail })));
 const Secrets = lazy(() => import("./pages/Secrets").then((page) => ({ default: page.Secrets })));
 const Configs = lazy(() => import("./pages/Configs").then((page) => ({ default: page.Configs })));
 const ServiceNetworks = lazy(() => import("./pages/service/Networks").then((page) => ({ default: page.ServiceNetworks })));
@@ -39,6 +39,7 @@ const Resources = lazy(() => import("./pages/Resources").then((page) => ({ defau
 const Stack = lazy(() => import("./pages/Stack").then((page) => ({ default: page.Stack })));
 const StackNew = lazy(() => import("./pages/StackNew").then((page) => ({ default: page.StackNew })));
 const Settings = lazy(() => import("./pages/Settings").then((page) => ({ default: page.Settings })));
+const AuditLog = lazy(() => import("./pages/AuditLog").then((page) => ({ default: page.AuditLog })));
 const Users = lazy(() => import("./pages/Users").then((page) => ({ default: page.Users })));
 const Webhooks = lazy(() => import("./pages/Webhooks").then((page) => ({ default: page.Webhooks })));
 const ModuleTab = lazy(() => import("./pages/service/ModuleTab").then((page) => ({ default: page.ModuleTab })));
@@ -151,10 +152,16 @@ function Shell() {
             </NavLink>
           </>
         )}
-        <NavLink to="/settings" className="item">
+        <NavLink to="/settings" end className="item">
           <Icon name="settings" />
           Settings{pending > 0 && <Chip tone="ok"> {pending}</Chip>}
         </NavLink>
+        {isAdmin && (
+          <NavLink to="/settings/audit" className="item sub">
+            <Icon name="description" size={20} />
+            Audit log
+          </NavLink>
+        )}
         {modules.data
           ?.filter((m) => m.ok)
           .flatMap((m) =>
@@ -225,6 +232,7 @@ export function App() {
           <Route path="webhooks" element={<Webhooks />} />
           <Route path="users" element={<Users />} />
           <Route path="settings" element={<Settings />} />
+          <Route path="settings/audit" element={<AuditLog />} />
           <Route path="updates" element={<Navigate to="/settings" replace />} />
           <Route path="resources" element={<Resources />} />
           <Route path="deploys" element={<Deploys />} />

@@ -1,5 +1,4 @@
-// Package web is the panel's HTTP face: the JSON API, the embedded SPA, the
-// module proxy and the webhook endpoint.
+// Package web serves the panel's JSON API, embedded SPA, and webhooks.
 package web
 
 import (
@@ -21,7 +20,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"modularnost/internal/agent"
 	"modularnost/internal/docker"
 	"modularnost/internal/modules"
 	"modularnost/internal/store"
@@ -32,9 +30,17 @@ import (
 // Version is set by main at build time.
 var Version = "dev"
 
+const hookRoute = "/hook/{token}"
+
+const deployTimeout = 5 * time.Minute
+
+func deployContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), deployTimeout)
+}
+
 type Server struct {
 	Docker             *docker.Client
-	Metrics            *agent.Collector
+	Metrics            agentClient
 	DB                 *store.DB
 	RegistryEncryption cipher.AEAD
 	Modules            *modules.Registry
@@ -54,6 +60,7 @@ type Server struct {
 	AgentService string
 	// StackFile is the compose file the installer wrote, when it is mounted here.
 	StackFile  string
+	Install    InstallSettings
 	updating   atomic.Bool
 	stackMu    sync.Mutex
 	moduleMu   sync.Mutex
@@ -65,6 +72,12 @@ type Server struct {
 	logins         loginLimiter
 	passwordChecks atomic.Int32
 	hookRequests   webhookLimiter
+}
+
+type agentClient interface {
+	Stats(context.Context, string) ([]docker.TaskStats, error)
+	LocalRequest(context.Context, netip.Addr, string, string, any, any) error
+	VerifyRegistry(context.Context, netip.Addr, string, string, string) (string, error)
 }
 
 func (s *Server) streamContext(ctx context.Context) (context.Context, func()) {
@@ -82,7 +95,7 @@ func (s *Server) streamContext(ctx context.Context) (context.Context, func()) {
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	// Webhooks and modules authenticate themselves; roles do not apply.
-	mux.HandleFunc("POST /hook/{token}", s.hook)
+	mux.HandleFunc(http.MethodPost+" "+hookRoute, s.hook)
 	mux.HandleFunc("GET /internal/services", s.moduleAuth("service:read", s.apiServices))
 	mux.HandleFunc("GET /internal/stats", s.moduleAuth("stats:read", s.apiStats))
 	mux.HandleFunc("POST /internal/services/{name}/update", s.moduleAuth("service:update", s.apiUpdateService))
@@ -108,7 +121,7 @@ func (s *Server) Routes() http.Handler {
 			http.Redirect(w, r, "/"+strings.TrimPrefix(r.URL.RequestURI(), "/app/"), http.StatusMovedPermanently)
 		})
 		// No method in the pattern: it would conflict with /api/v1/.
-		spa := spaHandler(dist)
+		spa := s.spaHandler(dist)
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				http.Error(w, "not found", http.StatusNotFound)
@@ -117,7 +130,7 @@ func (s *Server) Routes() http.Handler {
 			spa(w, r)
 		})
 	}
-	return mux
+	return s.auditRequests(mux)
 }
 
 func fail(w http.ResponseWriter, err error) {
@@ -259,6 +272,8 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
+	actor := "webhook#" + strconv.FormatInt(hook.ID, 10)
+	setAuditActor(r, actor, "webhook")
 	if err := s.DB.TouchWebhook(hook.ID); err != nil {
 		log.Printf("webhook %d: %v", hook.ID, err)
 	}
@@ -267,16 +282,18 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 	}
 	finish, _ := s.DB.StartDeploy(store.DeployEvent{
 		ServiceName: hook.ServiceName, StackName: hook.StackName,
-		Source: "webhook", TriggeredBy: "webhook#" + strconv.FormatInt(hook.ID, 10),
+		Source: "webhook", TriggeredBy: actor,
 	})
+	deployCtx, cancel := deployContext(r.Context())
+	defer cancel()
 
 	var d docker.Deploy
 	if hook.ActionType == "stack_redeploy" {
 		var done []docker.Deploy
-		done, err = s.Docker.RedeployStack(r.Context(), hook.StackName, s.serviceRegistryAuth)
+		done, err = s.Docker.RedeployStack(deployCtx, hook.StackName, s.serviceRegistryAuth)
 		logWarnings(done...)
 	} else {
-		d, err = s.Docker.ForceUpdate(r.Context(), hook.ServiceName, s.serviceRegistryAuth)
+		d, err = s.Docker.ForceUpdate(deployCtx, hook.ServiceName, s.serviceRegistryAuth)
 		logWarnings(d)
 	}
 	finish(d.OldDigest, d.NewDigest, err)

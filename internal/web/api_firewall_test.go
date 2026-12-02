@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -63,21 +64,68 @@ func TestBuildFirewallSpec(t *testing.T) {
 
 func TestFirewallStatesGoStale(t *testing.T) {
 	var f firewallStates
-	if f.state("n1") != "unknown" {
+	if state, _ := f.state("n1"); state != "unknown" {
 		t.Error("a node that never reported is unknown")
 	}
 	f.set(firewall.Status{Node: "n1", OK: true})
 	f.set(firewall.Status{Node: "n2", OK: false, Error: "boom"})
-	if f.state("n1") != "applied" || f.state("n2") != "failed" {
-		t.Errorf("n1 %s, n2 %s", f.state("n1"), f.state("n2"))
+	n1, _ := f.state("n1")
+	n2, _ := f.state("n2")
+	if n1 != "applied" || n2 != "failed" {
+		t.Errorf("n1 %s, n2 %s", n1, n2)
 	}
+	f.set(firewall.Status{Node: "n1", OK: true, IPv6Error: "boom"})
 	f.mu.Lock()
 	st := f.by["n1"]
 	st.At = time.Now().Add(-2 * staleAfter)
 	f.by["n1"] = st
 	f.mu.Unlock()
-	if f.state("n1") != "unknown" {
-		t.Error("a node silent for long is not known to be protected")
+	if state, detail := f.state("n1"); state != "unknown" || detail != "" {
+		t.Errorf("stale report gave state %q and IPv6 error %q", state, detail)
+	}
+}
+
+func TestFirewallStatusPassesIPv6FailureToNodeAPI(t *testing.T) {
+	s := &Server{Secret: "sekrit"}
+	handler := s.Routes()
+	for _, tc := range []struct {
+		name, report, state, ipv6Error string
+	}{
+		{"IPv6 failed", `{"node":"n1","ok":true,"ipv6_error":"ip6tables-restore failed","sig":"x"}`, "ipv6_failed", "ip6tables-restore failed"},
+		{"older firewall", `{"node":"n1","ok":true,"sig":"x"}`, "applied", ""},
+		{"IPv4 failed", `{"node":"n1","ok":false,"error":"iptables-restore failed","sig":"x"}`, "failed", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/internal/firewall/applied", strings.NewReader(tc.report))
+			req.Header.Set("X-Panel-Token", firewall.Token(s.Secret))
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("report: %d %s", rec.Code, rec.Body)
+			}
+			node := s.apiNodes([]docker.Node{{Hostname: "n1"}})[0]
+			data, err := json.Marshal(node)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var response struct {
+				Firewall  string  `json:"firewall"`
+				IPv6Error *string `json:"ipv6_error"`
+			}
+			if err := json.Unmarshal(data, &response); err != nil {
+				t.Fatal(err)
+			}
+			if response.Firewall != tc.state {
+				t.Errorf("firewall = %q, want %q", response.Firewall, tc.state)
+			}
+			if tc.ipv6Error == "" {
+				if response.IPv6Error != nil {
+					t.Errorf("unexpected ipv6_error: %q", *response.IPv6Error)
+				}
+			} else if response.IPv6Error == nil || *response.IPv6Error != tc.ipv6Error {
+				t.Errorf("want ipv6_error %q in %s", tc.ipv6Error, data)
+			}
+		})
 	}
 }
 

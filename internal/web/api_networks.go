@@ -59,7 +59,7 @@ func networkProblem(err error) error {
 }
 
 func (s *Server) registerNetworks(api huma.API, viewer huma.Middlewares) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 	s.registerLocalNetworks(api, viewer, admin)
 	s.registerVolumes(api, viewer, admin)
 	huma.Register(api, huma.Operation{OperationID: "list-networks", Method: http.MethodGet, Path: "/api/v1/networks", Summary: "Networks visible to the Swarm manager", Middlewares: viewer, Security: signedIn}, func(ctx context.Context, _ *struct{}) (*networkListOutput, error) {
@@ -94,7 +94,7 @@ func (s *Server) registerNetworks(api huma.API, viewer huma.Middlewares) {
 	huma.Register(api, huma.Operation{OperationID: "get-service-networks", Method: http.MethodGet, Path: "/api/v1/services/{id}/networks", Summary: "Network attachments for a Swarm service", Middlewares: viewer, Security: signedIn}, func(ctx context.Context, in *networkPath) (*serviceNetworkOutput, error) {
 		state, err := s.serviceNetworkState(ctx, in.ID)
 		if err != nil {
-			return nil, networkProblem(err)
+			return nil, err
 		}
 		return &serviceNetworkOutput{Body: state}, nil
 	})
@@ -104,14 +104,18 @@ func (s *Server) registerNetworks(api huma.API, viewer huma.Middlewares) {
 func (s *Server) serviceNetworkState(ctx context.Context, id string) (docker.ServiceNetworkState, error) {
 	state, err := s.Docker.ServiceNetworks(ctx, id)
 	if err != nil {
-		return state, err
+		return state, networkProblem(err)
 	}
 	self, _ := s.Docker.Self(ctx)
 	if state.Name == self.Service || (state.Stack != "" && state.Stack == self.Stack) {
 		state.Source = "system"
 	} else if state.Stack != "" {
 		state.Source = "external"
-		if stored, ok := s.DB.Stack(state.Stack); ok {
+		stored, ok, err := s.DB.Stack(state.Stack)
+		if err != nil {
+			return state, backendProblem(http.StatusInternalServerError, "internal", err)
+		}
+		if ok {
 			state.Version = fmt.Sprintf("%s-%x", state.Version, sha256.Sum256([]byte(stored.Compose+"\x00"+stored.Environment+"\x00"+stored.RegistryHost)))
 			state.Source = "compose"
 		}
@@ -125,13 +129,13 @@ func (s *Server) changeServiceNetworks(ctx context.Context, in *struct {
 }) (*networkChangeResult, error) {
 	state, err := s.serviceNetworkState(ctx, in.ID)
 	if err != nil {
-		return nil, networkProblem(err)
+		return nil, err
 	}
 	if state.Stack != "" {
 		defer s.lockStack(state.Stack)()
 		state, err = s.serviceNetworkState(ctx, state.ID)
 		if err != nil {
-			return nil, networkProblem(err)
+			return nil, err
 		}
 	}
 	if state.Source != "service" && state.Source != "compose" {
@@ -162,7 +166,10 @@ func (s *Server) changeServiceNetworks(ctx context.Context, in *struct {
 		}
 		return out, nil
 	}
-	stored, ok := s.DB.Stack(state.Stack)
+	stored, ok, err := s.DB.Stack(state.Stack)
+	if err != nil {
+		return nil, backendProblem(http.StatusInternalServerError, "internal", err)
+	}
 	if !ok {
 		return nil, networkProblem(docker.ErrNetworkConflict)
 	}
@@ -185,7 +192,9 @@ func (s *Server) changeServiceNetworks(ctx context.Context, in *struct {
 	}
 	me, _ := ctx.Value(ctxKey{}).(store.User)
 	finish, _ := s.DB.StartDeploy(store.DeployEvent{StackName: state.Stack, Source: "api", TriggeredBy: me.Username})
-	_, err = s.Docker.DeployStack(ctx, stored.Name, compose, values, auth)
+	deployCtx, cancel := deployContext(ctx)
+	defer cancel()
+	_, err = s.Docker.DeployStack(deployCtx, stored.Name, compose, values, auth)
 	finish("", "", err)
 	if err != nil {
 		return nil, backendProblem(http.StatusBadGateway, "deploy_failed", err)

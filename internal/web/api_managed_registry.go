@@ -66,25 +66,44 @@ func (s *Server) managedRegistryInputs(ctx context.Context, id string, in Manage
 	if s.RegistryEncryption == nil {
 		return entry, docker.ManagedRegistry{}, problem(http.StatusServiceUnavailable, "registry_not_configured", "Configure encrypted registry credentials first")
 	}
-	endpoint, err := url.Parse("https://" + in.Endpoint)
-	if err != nil || !validRegistryHost(in.Endpoint) || endpoint.Host != in.Endpoint ||
+	hostname, err := managedRegistryHostname(in.Endpoint)
+	if err != nil {
+		return entry, docker.ManagedRegistry{}, err
+	}
+	if err := s.prepareManagedRegistryNetworks(ctx, in, provision); err != nil {
+		return entry, docker.ManagedRegistry{}, err
+	}
+	node, err := s.Docker.LocalSwarmNode(ctx)
+	if err != nil || node == "" {
+		return entry, docker.ManagedRegistry{}, problem(http.StatusServiceUnavailable, "registry_node_unavailable", "The panel's Swarm manager is unavailable")
+	}
+	return entry, docker.ManagedRegistry{Endpoint: in.Endpoint, Hostname: hostname, BuildNetwork: in.BuildNetwork, PullNetwork: in.PullNetwork, PullEntrypoint: in.PullEntrypoint, Node: node}, nil
+}
+
+func managedRegistryHostname(input string) (string, error) {
+	endpoint, err := url.Parse("https://" + input)
+	if err != nil || !validRegistryHost(input) || endpoint.Host != input ||
 		!strings.Contains(endpoint.Hostname(), ".") || net.ParseIP(endpoint.Hostname()) != nil || endpoint.Hostname() == "docker.io" {
-		return entry, docker.ManagedRegistry{}, problem(http.StatusUnprocessableEntity, "invalid_input", "Enter a registry DNS name with an optional port")
+		return "", problem(http.StatusUnprocessableEntity, "invalid_input", "Enter a registry DNS name with an optional port")
 	}
 	if port := endpoint.Port(); port != "" {
 		if value, err := strconv.ParseUint(port, 10, 16); err != nil || value == 0 {
-			return entry, docker.ManagedRegistry{}, problem(http.StatusUnprocessableEntity, "invalid_input", "Enter a valid endpoint port")
+			return "", problem(http.StatusUnprocessableEntity, "invalid_input", "Enter a valid endpoint port")
 		}
 	}
+	return endpoint.Hostname(), nil
+}
+
+func (s *Server) prepareManagedRegistryNetworks(ctx context.Context, in ManagedRegistryPlan, provision bool) error {
 	if in.BuildNetwork == in.PullNetwork || !docker.ValidName(in.BuildNetwork) || !docker.ValidName(in.PullNetwork) {
-		return entry, docker.ManagedRegistry{}, problem(http.StatusUnprocessableEntity, "invalid_input", "Select separate build and private routing overlays")
+		return problem(http.StatusUnprocessableEntity, "invalid_input", "Select separate build and private routing overlays")
 	}
 	if in.PullEntrypoint != "" && !docker.ValidName(in.PullEntrypoint) {
-		return entry, docker.ManagedRegistry{}, problem(http.StatusUnprocessableEntity, "invalid_input", "Traefik routing requires a named private entry point and registry DNS name")
+		return problem(http.StatusUnprocessableEntity, "invalid_input", "Traefik routing requires a named private entry point and registry DNS name")
 	}
 	nets, err := s.Docker.Networks(ctx)
 	if err != nil {
-		return entry, docker.ManagedRegistry{}, backendProblem(http.StatusBadGateway, "docker_error", err)
+		return backendProblem(http.StatusBadGateway, "docker_error", err)
 	}
 	for _, name := range []string{in.BuildNetwork, in.PullNetwork} {
 		isBuild := name == in.BuildNetwork
@@ -96,17 +115,13 @@ func (s *Server) managedRegistryInputs(ctx context.Context, id string, in Manage
 			continue
 		}
 		if !provision || found {
-			return entry, docker.ManagedRegistry{}, problem(http.StatusConflict, "registry_network_unavailable", "Select a dedicated build overlay and a separate private routing overlay")
+			return problem(http.StatusConflict, "registry_network_unavailable", "Select a dedicated build overlay and a separate private routing overlay")
 		}
 		if _, err := s.Docker.CreateNetwork(ctx, docker.NewNetwork{Name: name, Internal: !isBuild, Attachable: true}); err != nil {
-			return entry, docker.ManagedRegistry{}, backendProblem(http.StatusBadGateway, "registry_network_unavailable", err)
+			return backendProblem(http.StatusBadGateway, "registry_network_unavailable", err)
 		}
 	}
-	node, err := s.Docker.LocalSwarmNode(ctx)
-	if err != nil || node == "" {
-		return entry, docker.ManagedRegistry{}, problem(http.StatusServiceUnavailable, "registry_node_unavailable", "The panel's Swarm manager is unavailable")
-	}
-	return entry, docker.ManagedRegistry{Endpoint: in.Endpoint, Hostname: endpoint.Hostname(), BuildNetwork: in.BuildNetwork, PullNetwork: in.PullNetwork, PullEntrypoint: in.PullEntrypoint, Node: node}, nil
+	return nil
 }
 
 func (s *Server) registerManagedRegistry(api huma.API, admin huma.Middlewares) {
@@ -125,13 +140,15 @@ func (s *Server) registerManagedRegistry(api huma.API, admin huma.Middlewares) {
 		if node != plan.Node {
 			return nil, problem(http.StatusConflict, "registry_node_unavailable", "The original registry storage node is unavailable from this panel")
 		}
-		if err := s.Docker.EnsureBuilderSecrets(ctx, in.Body.Secrets); err != nil {
+		deployCtx, cancel := deployContext(ctx)
+		defer cancel()
+		if err := s.Docker.EnsureBuilderSecrets(deployCtx, in.Body.Secrets); err != nil {
 			if errdefs.IsInvalidArgument(err) || errdefs.IsConflict(err) {
 				return nil, problem(http.StatusUnprocessableEntity, "builder_secret_conflict", err.Error())
 			}
 			return nil, problem(http.StatusBadGateway, "docker_error", "Docker could not provision the Builder secrets")
 		}
-		if err := s.Docker.ProvisionManagedRegistry(ctx, entry.Install.Image, plan); err != nil {
+		if err := s.Docker.ProvisionManagedRegistry(deployCtx, entry.Install.Image, plan); err != nil {
 			if errdefs.IsConflict(err) {
 				return nil, problem(http.StatusConflict, "registry_conflict", "A conflicting registry service or storage volume exists")
 			}

@@ -2,6 +2,11 @@ package web
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -10,6 +15,96 @@ import (
 	"modularnost/internal/docker"
 	"modularnost/internal/store"
 )
+
+func TestUpdatesReportsSchemaVersions(t *testing.T) {
+	path := t.TempDir() + "/panel.db"
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var binary int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&binary); err != nil {
+		t.Fatal(err)
+	}
+	ahead := binary + 1
+	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", ahead)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	admin, err := db.CreateUser("admin", "update-test-pass", store.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := db.CreateToken(admin.ID, "updates", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/updates", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	(&Server{DB: db}).Routes().ServeHTTP(rec, req)
+	var body map[string]any
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || body["schema_version"] != float64(ahead) || body["binary_schema_version"] != float64(binary) {
+		t.Fatalf("updates: %d %v, want schema versions (%d, %d)", rec.Code, body, ahead, binary)
+	}
+}
+
+func TestAPIUpdatesIncludesInstallSettings(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/panel.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	admin, err := db.CreateUser("admin", "update-test-pass", store.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := db.CreateToken(admin.ID, "test-admin", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, method, path string
+		install            InstallSettings
+	}{
+		{"unknown", http.MethodGet, "/api/v1/updates", InstallSettings{}},
+		{"existing swarm", http.MethodGet, "/api/v1/updates", InstallSettings{Mode: "existing-swarm", Port: "9090", Config: "/srv/panel"}},
+		{"check now", http.MethodPost, "/api/v1/updates/check", InstallSettings{Mode: "standalone"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, tc.path, nil)
+			r.Header.Set("Authorization", "Bearer "+token)
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			(&Server{DB: db, Install: tc.install}).Routes().ServeHTTP(w, r)
+			if w.Code != http.StatusOK {
+				t.Fatalf("updates: %d %s", w.Code, w.Body)
+			}
+			var body struct {
+				Install map[string]string `json:"install"`
+			}
+			if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{"mode": tc.install.Mode, "stack": "", "port": tc.install.Port, "config": tc.install.Config}
+			if !maps.Equal(body.Install, want) {
+				t.Errorf("install = %v, want %v", body.Install, want)
+			}
+		})
+	}
+}
 
 func TestPanelRolloutState(t *testing.T) {
 	at := time.Now()

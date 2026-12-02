@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"time"
@@ -20,14 +21,18 @@ type apiContribution struct {
 }
 
 type apiModule struct {
-	Name          string            `json:"name"`
-	Version       string            `json:"version"`
-	Service       string            `json:"service"`
-	OK            bool              `json:"ok"`
-	State         string            `json:"state" enum:"ready,starting,failed,error" doc:"starting: not all replicas run yet; failed: Swarm rejects or fails its tasks, error holds the reason; error: it runs but serves no manifest"`
-	Error         string            `json:"error,omitempty" doc:"Why the module is not ready"`
-	Contributions []apiContribution `json:"contributions" nullable:"false"`
-	Permissions   []string          `json:"permissions" nullable:"false"`
+	Name           string            `json:"name"`
+	Version        string            `json:"version"`
+	Service        string            `json:"service"`
+	OK             bool              `json:"ok"`
+	State          string            `json:"state" enum:"ready,starting,failed,error" doc:"starting: not all replicas run yet; failed: Swarm rejects or fails its tasks, error holds the reason; error: it runs but serves no manifest"`
+	Error          string            `json:"error,omitempty" doc:"Why the module is not ready"`
+	Contributions  []apiContribution `json:"contributions" nullable:"false"`
+	Permissions    []string          `json:"permissions" nullable:"false"`
+	Requested      []string          `json:"requested_permissions" nullable:"false"`
+	Approved       []string          `json:"approved_permissions" nullable:"false"`
+	Pending        []string          `json:"pending_permissions" nullable:"false"`
+	CatalogManaged bool              `json:"catalog_managed" doc:"Whether the catalog controls approvals"`
 }
 
 func toAPIModules(in []modules.Module) []apiModule {
@@ -42,7 +47,12 @@ func toAPIModules(in []modules.Module) []apiModule {
 		}
 		mod := apiModule{
 			Name: m.Name, Version: m.Version, Service: m.Service, OK: m.OK(), State: state,
-			Contributions: []apiContribution{}, Permissions: []string{},
+			Contributions:  []apiContribution{},
+			Permissions:    append([]string{}, m.Manifest.Permissions...),
+			Requested:      append([]string{}, m.Requested...),
+			Approved:       append([]string{}, m.Approved...),
+			Pending:        append([]string{}, m.Pending...),
+			CatalogManaged: m.CatalogManaged(),
 		}
 		switch state {
 		case modules.StateStarting:
@@ -50,10 +60,7 @@ func toAPIModules(in []modules.Module) []apiModule {
 		case modules.StateFailed:
 			mod.Error = "module tasks failed"
 		case modules.StateError:
-			mod.Error = "could not load the module manifest"
-			if m.CatalogError != "" {
-				mod.Error = m.CatalogError
-			}
+			mod.Error = cmp.Or(m.LabelError, m.CatalogError, "could not load the module manifest")
 		}
 		for _, c := range m.Manifest.Contributions {
 			match := c.Match
@@ -62,7 +69,6 @@ func toAPIModules(in []modules.Module) []apiModule {
 			}
 			mod.Contributions = append(mod.Contributions, apiContribution{c.Slot, c.Title, c.Path, c.Role, match})
 		}
-		mod.Permissions = append(mod.Permissions, m.Manifest.Permissions...)
 		out = append(out, mod)
 	}
 	return out
@@ -100,8 +106,11 @@ type webhookListOutput struct {
 	Body []Webhook `nullable:"false"`
 }
 
+type apiApproveModulePermissions struct{}
+
 func (s *Server) registerModules(api huma.API, viewer huma.Middlewares) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
+	s.registerModulePermissions(api, admin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "list-modules", Method: http.MethodGet, Path: "/api/v1/modules",
@@ -140,5 +149,62 @@ func (s *Server) registerModules(api huma.API, viewer huma.Middlewares) {
 			return nil, backendProblem(http.StatusInternalServerError, "internal", err)
 		}
 		return &webhookListOutput{Body: toAPIWebhooks(hooks)}, nil
+	})
+}
+
+func (s *Server) manualModule(ctx context.Context, name string) (modules.Module, error) {
+	m, ok := s.Modules.Get(ctx, name)
+	if !ok {
+		return m, problem(http.StatusNotFound, "not_found", "Module not found")
+	}
+	if m.CatalogManaged() {
+		return m, problem(http.StatusConflict, "catalog_managed", "The catalog controls this module's permissions")
+	}
+	return m, nil
+}
+
+func (s *Server) registerModulePermissions(api huma.API, admin huma.Middlewares) {
+	const path = "/api/v1/modules/{name}/permissions"
+	huma.Register(api, huma.Operation{
+		OperationID: "approve-module-permissions", Method: http.MethodPut, Path: path,
+		Summary:       "Approve the currently requested permissions of a non-catalog module",
+		DefaultStatus: http.StatusNoContent, Middlewares: admin, Security: signedIn,
+		Errors: []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusConflict},
+	}, func(ctx context.Context, in *struct {
+		Name string `path:"name"`
+		Body apiApproveModulePermissions
+	}) (*struct{}, error) {
+		m, err := s.manualModule(ctx, in.Name)
+		if err != nil {
+			return nil, err
+		}
+		if !m.OK() {
+			return nil, problem(http.StatusConflict, "module_not_ready", "The module's manifest is unavailable")
+		}
+		u, _ := ctx.Value(ctxKey{}).(store.User)
+		if err := s.DB.SetModuleApproval(ctx, m.Name, m.Requested, u.Username); err != nil {
+			return nil, backendProblem(http.StatusInternalServerError, "internal", err)
+		}
+		s.Modules.Forget()
+		return nil, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "revoke-module-permissions", Method: http.MethodDelete, Path: path,
+		Summary:       "Revoke the approved permissions of a non-catalog module",
+		DefaultStatus: http.StatusNoContent, Middlewares: admin, Security: signedIn,
+		Errors: []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusConflict},
+	}, func(ctx context.Context, in *struct {
+		Name string `path:"name"`
+	}) (*struct{}, error) {
+		m, err := s.manualModule(ctx, in.Name)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.DB.DeleteModuleApproval(ctx, m.Name); err != nil {
+			return nil, backendProblem(http.StatusInternalServerError, "internal", err)
+		}
+		s.Modules.Forget()
+		return nil, nil
 	})
 }

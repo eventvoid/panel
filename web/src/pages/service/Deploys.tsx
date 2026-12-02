@@ -4,11 +4,13 @@ import { DeployTable } from "../../components/DeployTable";
 import { RefreshWarning } from "../../components/RefreshWarning";
 import { useService } from "./Layout";
 
+const limit = 50;
+
 export function ServiceDeploys() {
   const s = useService();
   const deploys = useQuery({
     queryKey: ["deploys", s.id],
-    queryFn: () => call(api.listServiceDeploys(s.id, { limit: 50 })),
+    queryFn: () => call(api.listServiceDeploys(s.id, { limit })),
     refetchInterval: 5000,
   });
 
@@ -19,7 +21,12 @@ export function ServiceDeploys() {
   return (
     <>
       <RefreshWarning error={deploys.error} />
-      <DeployTable deploys={deploys.data} />
+      <DeployTable
+        key={s.id}
+        deploys={deploys.data}
+        limit={limit}
+        loadOlder={(before_id) => call(api.listServiceDeploys(s.id, { limit, before_id }))}
+      />
     </>
   );
 }

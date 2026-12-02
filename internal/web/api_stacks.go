@@ -125,10 +125,6 @@ type deployListOutput struct {
 	Body []apiDeploy `nullable:"false"`
 }
 
-type limitInput struct {
-	Limit int `query:"limit" default:"100" minimum:"1" maximum:"500"`
-}
-
 func (s *Server) registerStacks(api huma.API, viewer huma.Middlewares) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-stacks", Method: http.MethodGet, Path: "/api/v1/stacks",
@@ -179,7 +175,10 @@ func (s *Server) registerStacks(api huma.API, viewer huma.Middlewares) {
 				detail.Services = append(detail.Services, view)
 			}
 		}
-		stored, managed := s.DB.Stack(in.Name)
+		stored, managed, err := s.DB.Stack(in.Name)
+		if err != nil {
+			return nil, backendProblem(http.StatusInternalServerError, "internal", err)
+		}
 		if len(detail.Services) == 0 && !managed {
 			return nil, problem(http.StatusNotFound, "not_found", "no such stack")
 		}
@@ -206,8 +205,11 @@ func (s *Server) registerStacks(api huma.API, viewer huma.Middlewares) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-deploys", Method: http.MethodGet, Path: "/api/v1/deploys",
 		Summary: "Recent deploys, newest first", Middlewares: viewer, Security: signedIn,
-	}, func(ctx context.Context, in *limitInput) (*deployListOutput, error) {
-		events, err := s.DB.RecentDeploys(in.Limit)
+	}, func(ctx context.Context, in *struct {
+		Limit    int   `query:"limit" default:"100" minimum:"1" maximum:"500"`
+		BeforeID int64 `query:"before_id" minimum:"1" doc:"Return deploys with IDs below this ID"`
+	}) (*deployListOutput, error) {
+		events, err := s.DB.RecentDeploys(in.Limit, in.BeforeID)
 		if err != nil {
 			return nil, backendProblem(http.StatusInternalServerError, "internal", err)
 		}
@@ -218,14 +220,15 @@ func (s *Server) registerStacks(api huma.API, viewer huma.Middlewares) {
 		OperationID: "list-service-deploys", Method: http.MethodGet, Path: "/api/v1/services/{id}/deploys",
 		Summary: "Deploys of one service, including redeploys of its stack", Middlewares: viewer, Security: signedIn,
 	}, func(ctx context.Context, in *struct {
-		ID    string `path:"id"`
-		Limit int    `query:"limit" default:"50" minimum:"1" maximum:"500"`
+		ID       string `path:"id"`
+		Limit    int    `query:"limit" default:"50" minimum:"1" maximum:"500"`
+		BeforeID int64  `query:"before_id" minimum:"1" doc:"Return deploys with IDs below this ID"`
 	}) (*deployListOutput, error) {
 		sv, err := s.apiFindService(ctx, in.ID)
 		if err != nil {
 			return nil, err
 		}
-		events, err := s.DB.DeploysFor(sv.Name, sv.Stack, in.Limit)
+		events, err := s.DB.DeploysFor(sv.Name, sv.Stack, in.Limit, in.BeforeID)
 		if err != nil {
 			return nil, backendProblem(http.StatusInternalServerError, "internal", err)
 		}

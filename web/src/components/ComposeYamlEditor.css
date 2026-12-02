@@ -1,0 +1,101 @@
+.compose-yaml {
+  min-width: 0;
+  margin-bottom: 8px;
+}
+
+.compose-yaml-label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-label-large);
+}
+
+.compose-yaml .cm-editor {
+  min-height: 22rem;
+  max-height: 60vh;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-extra-small);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+}
+
+.compose-yaml .cm-editor.cm-focused {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: -1px;
+}
+
+.compose-yaml .cm-scroller {
+  font: 13px/1.5 var(--mono);
+}
+
+.compose-yaml .cm-editor .cm-content {
+  caret-color: var(--md-sys-color-primary);
+}
+
+.compose-yaml .cm-editor .cm-cursor {
+  border-left-color: var(--md-sys-color-primary);
+}
+
+.compose-yaml .cm-editor .cm-gutters,
+.compose-yaml .cm-editor .cm-panels,
+.compose-yaml .cm-editor .cm-tooltip {
+  border-color: var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface);
+}
+
+.compose-yaml .cm-editor .cm-gutters,
+.compose-yaml .cm-editor .cm-placeholder {
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.compose-yaml .cm-editor .cm-activeLine,
+.compose-yaml .cm-editor .cm-activeLineGutter {
+  background: var(--md-sys-color-surface-container-high);
+}
+
+.compose-yaml .cm-editor .cm-selectionBackground,
+.compose-yaml .cm-editor.cm-focused .cm-selectionBackground,
+.compose-yaml .cm-editor .cm-selectionMatch,
+.compose-yaml .cm-editor .cm-matchingBracket {
+  background: var(--md-sys-color-secondary-container);
+}
+
+.compose-yaml .cm-editor .cm-searchMatch,
+.compose-yaml .cm-editor .cm-tooltip-autocomplete li[aria-selected] {
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+
+.compose-yaml .cm-editor .cm-searchMatch-selected {
+  outline: 1px solid var(--md-sys-color-tertiary);
+}
+
+.compose-yaml .cm-editor .cm-textfield,
+.compose-yaml .cm-editor .cm-button {
+  border-color: var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-extra-small);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+}
+
+.compose-yaml .cm-editor .cm-lintRange-error,
+.compose-yaml .cm-editor .cm-lintRange-warning {
+  background-image: none;
+  text-decoration: underline wavy var(--md-sys-color-error);
+  text-underline-offset: 2px;
+}
+
+.compose-yaml .cm-editor .cm-lintRange-warning {
+  text-decoration-color: var(--md-sys-color-tertiary);
+}
+
+.compose-yaml-count {
+  margin: 4px 0 0;
+}
+
+.compose-yaml-issues {
+  margin: 4px 0 0;
+  padding-left: 24px;
+  overflow-wrap: anywhere;
+}

@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { call, api, retryableQueryError } from "../api/client";
 import { RefreshWarning } from "../components/RefreshWarning";
 import { formatTime } from "../format";
-import { backupCommand, installCommand, updateInProgress, useUpdates } from "../updates";
+import { backupCommand, installCommand, schemaIsNewer, updateInProgress, useUpdates } from "../updates";
 import { Button } from "../components/Button";
 import { useDialogs } from "../components/Dialogs";
 import { Chip } from "../components/Chip";
@@ -76,6 +76,9 @@ export function Updates() {
   return (
     <>
       <RefreshWarning error={updates.error} />
+      {schemaIsNewer(u) && (
+        <Banner tone="warning">The database was migrated by a newer version. Restore the pre-update backup or update again.</Banner>
+      )}
       <div className="settings-row">
         <div>
           <p className="settings-version">{u.current}</p>
@@ -153,7 +156,8 @@ export function Updates() {
               <pre><code>{backupCommand}</code></pre>
               <p className="muted">After a database migration, rolling back also requires restoring this copy.</p>
               <p>For installer-managed deployments, run the update on the Swarm manager.</p>
-              <pre><code>{installCommand(newest.tag)}</code></pre>
+              <pre><code>{installCommand(newest.tag, u.install)}</code></pre>
+              {!u.install.mode && <p className="muted">Installed by hand? Update the image in your stack file instead.</p>}
             </div>
           </details>
           <section className="settings-releases" aria-labelledby="settings-release-notes">

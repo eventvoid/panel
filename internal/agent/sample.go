@@ -26,10 +26,13 @@ func (c *Collector) sample(ctx context.Context, service string, collect func(con
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	now := c.sampleNow
+	if now == nil {
+		now = time.Now
+	}
 	c.samplesMu.Lock()
-	now := time.Now()
 	current := c.samples[service]
-	if current == nil || (!current.expires.IsZero() && !now.Before(current.expires)) {
+	if current == nil || (!current.expires.IsZero() && !now().Before(current.expires)) {
 		if c.collecting >= maxCollections {
 			c.samplesMu.Unlock()
 			return nil, errors.New("metrics collection is busy")
@@ -61,7 +64,7 @@ func (c *Collector) sample(ctx context.Context, service string, collect func(con
 			if sample.err != nil || shared.Err() != nil {
 				delete(c.samples, service)
 			} else {
-				sample.expires = time.Now().Add(sampleTTL)
+				sample.expires = now().Add(sampleTTL)
 			}
 			close(sample.done)
 		}(current)

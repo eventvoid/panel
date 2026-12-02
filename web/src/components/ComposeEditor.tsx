@@ -1,9 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, lazy, Suspense, useState } from "react";
 import { api, call } from "../api/client";
 import { Button } from "./Button";
 import { TextField } from "./TextField";
 import { RegistrySelect } from "./RegistrySelect";
+
+const ComposeYamlEditor = lazy(() => import("./ComposeYamlEditor"));
 
 type Props = {
   name: string;
@@ -39,16 +41,20 @@ export function ComposeEditor({ name, initial, initialEnvironment = "", initialR
 
   return (
     <form onSubmit={submit} className="compose">
-      <TextField
-        label="Compose file"
-        type="textarea"
-        value={compose}
-        onChange={setCompose}
-        spellCheck={false}
-        placeholder={placeholder}
-        rows={18}
-        mono
-      />
+      <Suspense fallback={
+        <TextField
+          label="Compose file"
+          type="textarea"
+          value={compose}
+          onChange={setCompose}
+          spellCheck={false}
+          placeholder={placeholder}
+          rows={18}
+          mono
+        />
+      }>
+        <ComposeYamlEditor initial={compose} onChange={setCompose} placeholder={placeholder} />
+      </Suspense>
       <TextField
         label="Environment variables"
         supportingText="Optional. One NAME=value per line."

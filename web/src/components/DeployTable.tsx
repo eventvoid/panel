@@ -1,14 +1,48 @@
+import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
 import type { Deploy } from "../api/generated";
+import { mergeDeploys, nextDeployCursor } from "../deployHistory";
 import { formatTime, shortDigest } from "../format";
+import { Button } from "./Button";
 import { Chip, type Tone } from "./Chip";
 import { Table } from "./Table";
 
 const STATUS_TONE: Record<string, Tone> = { success: "ok", failed: "bad", pending: "" };
 
-export function DeployTable({ deploys }: { deploys: Deploy[] }) {
-  if (deploys.length === 0) return <p>No deploys yet.</p>;
+type History = { firstPage: Deploy[]; rows: Deploy[]; beforeID?: number };
 
-  return (
+export function DeployTable({ deploys, limit, loadOlder }: {
+  deploys: Deploy[];
+  limit: number;
+  loadOlder: (beforeID: number) => Promise<Deploy[]>;
+}) {
+  const [history, setHistory] = useState<History>();
+  // New deploys can push visible rows out of the polled page while browsing.
+  if (history && history.firstPage !== deploys) {
+    setHistory({ ...history, firstPage: deploys, rows: mergeDeploys(deploys, history.rows) });
+  }
+  const rows = history?.rows ?? deploys;
+  const beforeID = history ? history.beforeID : nextDeployCursor(deploys, limit);
+  const older = useMutation({
+    mutationFn: loadOlder,
+    onSuccess: (page) => {
+      setHistory((previous) => previous && {
+        ...previous,
+        rows: mergeDeploys(previous.rows, page),
+        beforeID: nextDeployCursor(page, limit),
+      });
+    },
+  });
+
+  function loadMore() {
+    if (beforeID === undefined || older.isPending) return;
+    setHistory((previous) => previous ?? { firstPage: deploys, rows: deploys, beforeID });
+    older.mutate(beforeID);
+  }
+
+  if (rows.length === 0) return <p>No deploys yet.</p>;
+
+  const table = (
     <Table>
       <thead>
         <tr>
@@ -21,7 +55,7 @@ export function DeployTable({ deploys }: { deploys: Deploy[] }) {
         </tr>
       </thead>
       <tbody>
-        {deploys.map((d) => (
+        {rows.map((d) => (
           <tr key={d.id}>
             <td>{formatTime(d.started_at)}</td>
             <td>
@@ -41,5 +75,17 @@ export function DeployTable({ deploys }: { deploys: Deploy[] }) {
         ))}
       </tbody>
     </Table>
+  );
+
+  return (
+    <>
+      {table}
+      {older.isError && <p className="error" role="alert">{older.error.message}</p>}
+      {beforeID !== undefined && (
+        <Button type="button" variant="tonal" disabled={older.isPending} onClick={loadMore}>
+          Load more
+        </Button>
+      )}
+    </>
   );
 }
