@@ -20,23 +20,33 @@ type apiRelease struct {
 	URL         string    `json:"url"`
 }
 
+type InstallSettings struct {
+	Mode   string `json:"mode"`
+	Stack  string `json:"stack"`
+	Port   string `json:"port"`
+	Config string `json:"config"`
+}
+
 type apiUpdates struct {
-	Current      string            `json:"current"`
-	ReleaseBuild bool              `json:"release_build" doc:"False for edge and dev builds, which never list releases"`
-	Enabled      bool              `json:"enabled" doc:"False when PANEL_UPDATE_CHECK=off"`
-	CheckedAt    *time.Time        `json:"checked_at,omitempty" doc:"The last successful check; absent before the first one"`
-	Error        string            `json:"error,omitempty" doc:"Why the last check failed; releases are from the check before it"`
-	StackFile    bool              `json:"stack_file" doc:"True when the panel can keep its stack file in step with an update"`
-	Releases     []apiRelease      `json:"releases" doc:"Releases newer than the running version, newest first" nullable:"false"`
-	LastUpdate   *apiUpdateAttempt `json:"last_update,omitempty"`
+	Current             string            `json:"current"`
+	ReleaseBuild        bool              `json:"release_build" doc:"False for edge and dev builds, which never list releases"`
+	Enabled             bool              `json:"enabled" doc:"False when PANEL_UPDATE_CHECK=off"`
+	CheckedAt           *time.Time        `json:"checked_at,omitempty" doc:"The last successful check; absent before the first one"`
+	Error               string            `json:"error,omitempty" doc:"Why the last check failed; releases are from the check before it"`
+	StackFile           bool              `json:"stack_file" doc:"True when the panel can keep its stack file in step with an update"`
+	Install             InstallSettings   `json:"install" doc:"Settings for a manual installer update, with empty strings for unknown values"`
+	Releases            []apiRelease      `json:"releases" doc:"Releases newer than the running version, newest first" nullable:"false"`
+	LastUpdate          *apiUpdateAttempt `json:"last_update,omitempty"`
+	SchemaVersion       int               `json:"schema_version" doc:"The database schema version at startup"`
+	BinarySchemaVersion int               `json:"binary_schema_version" doc:"The latest schema version supported by this panel"`
 }
 
 type updatesOutput struct{ Body apiUpdates }
 
-func toAPIUpdates(st updates.Status, stackFile bool) apiUpdates {
+func toAPIUpdates(st updates.Status, stackFile bool, install InstallSettings) apiUpdates {
 	out := apiUpdates{
 		Current: st.Current, ReleaseBuild: st.ReleaseBuild, Enabled: st.Enabled,
-		StackFile: stackFile, Releases: make([]apiRelease, 0, len(st.Newer)),
+		StackFile: stackFile, Install: install, Releases: make([]apiRelease, 0, len(st.Newer)),
 	}
 	if st.Error != "" {
 		out.Error = "could not check for updates"
@@ -58,17 +68,27 @@ func (s *Server) updateStatus() updates.Status {
 }
 
 func (s *Server) updatesOutput(ctx context.Context) (*updatesOutput, error) {
-	out := toAPIUpdates(s.updateStatus(), s.hasStackFile())
+	out := toAPIUpdates(s.updateStatus(), s.hasStackFile(), s.Install)
+	out.SchemaVersion, out.BinarySchemaVersion = s.DB.SchemaVersions()
 	last, err := s.lastUpdate(ctx, out.Current)
 	if err != nil {
 		return nil, err
 	}
 	out.LastUpdate = last
+	if out.Install.Mode != "standalone" && out.Install.Mode != "existing-swarm" {
+		out.Install.Mode = ""
+	}
+	out.Install.Stack = ""
+	if s.Docker != nil {
+		if self, err := s.Docker.Self(ctx); err == nil {
+			out.Install.Stack = self.Stack
+		}
+	}
 	return &updatesOutput{Body: out}, nil
 }
 
 func (s *Server) registerUpdates(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "get-updates", Method: http.MethodGet, Path: "/api/v1/updates",

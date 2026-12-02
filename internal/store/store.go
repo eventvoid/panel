@@ -8,11 +8,14 @@ import (
 	"database/sql/driver"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 //go:embed migrations/*.sql
@@ -30,22 +33,30 @@ func init() {
 
 type DB struct {
 	*sql.DB
-	backupDSN string
+	backupDSN           string
+	schemaVersion       int
+	binarySchemaVersion int
 }
 
+const sqliteBusyTimeout = 5 * time.Second
+
 func Open(path string) (*DB, error) {
-	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
+	dsn := fmt.Sprintf("%s?_pragma=busy_timeout(%d)&_pragma=foreign_keys(1)&_txlock=immediate", path, sqliteBusyTimeout.Milliseconds())
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	// One connection: SQLite has a single writer and the panel few clients.
 	db.SetMaxOpenConns(1)
-	if err := migrate(db); err != nil {
+	if err := enableWAL(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("enable WAL: %w", err)
+	}
+	d := &DB{DB: db}
+	if err := d.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	d := &DB{DB: db}
 	file, err := d.Path()
 	if err != nil {
 		_ = db.Close()
@@ -54,7 +65,34 @@ func Open(path string) (*DB, error) {
 	if file != "" {
 		d.backupDSN = dsn
 	}
+	if d.schemaVersion > d.binarySchemaVersion {
+		log.Printf("database schema %d is newer than this panel (%d): it was migrated by a newer version; restore the pre-update backup or update again", d.schemaVersion, d.binarySchemaVersion)
+	}
 	return d, nil
+}
+
+func enableWAL(db *sql.DB) error {
+	ctx, cancel := context.WithTimeout(context.Background(), sqliteBusyTimeout)
+	defer cancel()
+	retry := time.NewTicker(10 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		_, err := db.ExecContext(ctx, "PRAGMA journal_mode=WAL")
+		var sqliteErr *sqlite.Error
+		if !errors.As(err, &sqliteErr) || sqliteErr.Code() != sqlite3.SQLITE_BUSY {
+			return err
+		}
+		// Switching journal modes can return SQLITE_BUSY without waiting.
+		select {
+		case <-ctx.Done():
+			return err
+		case <-retry.C:
+		}
+	}
+}
+
+func (d *DB) SchemaVersions() (database, binary int) {
+	return d.schemaVersion, d.binarySchemaVersion
 }
 
 // Backup writes a consistent copy of the database to dest, which must not
@@ -80,17 +118,28 @@ func (d *DB) Path() (string, error) {
 	return p, err
 }
 
-func migrate(db *sql.DB) error {
+func (d *DB) migrate() error {
 	files, err := migrations.ReadDir("migrations")
 	if err != nil {
-		return err
+		return fmt.Errorf("read migrations: %w", err)
+	}
+	d.binarySchemaVersion = len(files)
+	var version int
+	if err := d.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return fmt.Errorf("read schema version: %w", err)
 	}
 	// embed.FS.ReadDir already returns entries sorted by name.
-	for i, f := range files {
-		name := f.Name()
-		if err := applyMigration(db, name, i+1); err != nil {
+	for i := max(0, version); i < len(files); i++ {
+		name := files[i].Name()
+		if err := applyMigration(d.DB, name, i+1); err != nil {
 			return fmt.Errorf("migration %s: %w", name, err)
 		}
+	}
+	if err := d.repairTokenExpiryKeys(); err != nil {
+		return fmt.Errorf("backfill token expiry keys: %w", err)
+	}
+	if err := d.QueryRow("PRAGMA user_version").Scan(&d.schemaVersion); err != nil {
+		return fmt.Errorf("read schema version: %w", err)
 	}
 	return nil
 }
@@ -217,7 +266,7 @@ type DeployEvent struct {
 	ID           int64
 	ServiceName  string
 	StackName    string
-	Source       string // webhook | manual | ui
+	Source       string // api | module | rollback | update | webhook
 	OldDigest    string
 	NewDigest    string
 	Status       string // pending | success | failed
@@ -229,10 +278,10 @@ type DeployEvent struct {
 
 // StartDeploy writes a pending row and returns the function that finishes it.
 func (d *DB) StartDeploy(e DeployEvent) (finish func(oldDigest, newDigest string, err error), id int64) {
-	res, dbErr := d.Exec(`INSERT INTO deploy_events (service_name, stack_name, trigger_source, status, triggered_by)
-		VALUES (?,?,?, 'pending', ?)`, e.ServiceName, e.StackName, e.Source, e.TriggeredBy)
-	if dbErr == nil {
-		id, _ = res.LastInsertId()
+	if err := d.QueryRow(`INSERT INTO deploy_events (service_name, stack_name, trigger_source, status, triggered_by)
+		VALUES (?,?,?, 'pending', ?) RETURNING id`, e.ServiceName, e.StackName, e.Source, e.TriggeredBy).Scan(&id); err != nil {
+		log.Printf("insert deploy event for stack %q, service %q: %v", e.StackName, e.ServiceName, err)
+		return func(string, string, error) {}, 0
 	}
 	return func(oldDigest, newDigest string, err error) {
 		status, msg := "success", ""
@@ -248,8 +297,8 @@ func (d *DB) StartDeploy(e DeployEvent) (finish func(oldDigest, newDigest string
 	}, id
 }
 
-func (d *DB) RecentDeploys(limit int) ([]DeployEvent, error) {
-	return d.deploys("", nil, limit)
+func (d *DB) RecentDeploys(limit int, beforeID int64) ([]DeployEvent, error) {
+	return d.deploys(nil, nil, limit, beforeID)
 }
 
 type DeploymentTimes struct {
@@ -310,18 +359,26 @@ func (d *DB) LastServiceDeployment(ctx context.Context, service, stack string) (
 
 // DeploysFor returns the history of one service, including redeploys of the
 // whole stack it belongs to.
-func (d *DB) DeploysFor(service, stack string, limit int) ([]DeployEvent, error) {
-	return d.deploys(`WHERE service_name = ? OR (stack_name = ? AND stack_name != '')`,
-		[]any{service, stack}, limit)
+func (d *DB) DeploysFor(service, stack string, limit int, beforeID int64) ([]DeployEvent, error) {
+	return d.deploys([]string{`(service_name = ? OR (stack_name = ? AND stack_name != ''))`},
+		[]any{service, stack}, limit, beforeID)
 }
 
-func (d *DB) deploys(where string, args []any, limit int) ([]DeployEvent, error) {
+func (d *DB) deploys(filters []string, args []any, limit int, beforeID int64) ([]DeployEvent, error) {
+	if beforeID != 0 {
+		filters = append(filters, "id < ?")
+		args = append(args, beforeID)
+	}
+	var where string
+	if len(filters) > 0 {
+		where = "WHERE " + strings.Join(filters, " AND ")
+	}
 	rows, err := d.Query(`SELECT id, service_name, stack_name, trigger_source, old_image_digest,
 		new_image_digest, status, triggered_by, started_at, finished_at, error_message
-		FROM deploy_events `+where+` ORDER BY started_at DESC, id DESC LIMIT ?`,
+		FROM deploy_events `+where+` ORDER BY id DESC LIMIT ?`,
 		append(args, limit)...)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list deploy events: %w", err)
 	}
 	defer rows.Close()
 	var out []DeployEvent
@@ -356,11 +413,17 @@ func (d *DB) SaveStack(s Stack) error {
 }
 
 // Stack returns the stored compose file, if the stack was deployed from the panel.
-func (d *DB) Stack(name string) (Stack, bool) {
+func (d *DB) Stack(name string) (Stack, bool, error) {
 	var s Stack
 	err := d.QueryRow(`SELECT name, compose, environment, updated_by, updated_at, registry_host FROM stacks WHERE name=?`,
 		name).Scan(&s.Name, &s.Compose, &s.Environment, &s.UpdatedBy, &s.UpdatedAt, &s.RegistryHost)
-	return s, err == nil
+	if errors.Is(err, sql.ErrNoRows) {
+		return Stack{}, false, nil
+	}
+	if err != nil {
+		return Stack{}, false, fmt.Errorf("read stack %q: %w", name, err)
+	}
+	return s, true, nil
 }
 
 func (d *DB) StackNames(ctx context.Context) (map[string]bool, error) {

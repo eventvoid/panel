@@ -50,11 +50,7 @@ deployments before choosing a CPU limit or tuning the Go runtime.
 
 ### Docker API fixture
 
-Panel revision `1260ffc` was built with Go 1.26.1 for Linux/amd64 and run on
-Docker Desktop. An isolated Docker API fixture returned empty service, task,
-and container lists. The panel used a fresh database, and no browser was
-connected. Both roles kept a 15-second healthcheck. Eight `docker stats
---no-stream` samples after startup gave the following ranges.
+Panel revision `1260ffc` was built with Go 1.26.11 for Linux/amd64 and run on Docker Desktop. An isolated Docker API fixture returned empty service, task, and container lists. The panel used a fresh database, and no browser was connected. Both roles kept a 15-second healthcheck. Eight `docker stats --no-stream` samples after startup gave the following ranges.
 
 | Container | Reported memory | Reported CPU |
 | --- | ---: | ---: |

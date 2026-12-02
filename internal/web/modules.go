@@ -34,8 +34,8 @@ func (s *Server) moduleAuth(perm string, next func(http.ResponseWriter, *http.Re
 			http.Error(w, "module not found in the cluster", http.StatusUnauthorized)
 			return
 		}
-		if perm != "" && !m.Allowed(perm) {
-			// Valid token, but the manifest never declared this permission.
+		setAuditActor(r, m.Name, "module")
+		if perm != "" && !m.Has(perm) {
 			http.Error(w, "permission "+perm+" not granted", http.StatusForbidden)
 			return
 		}
@@ -85,7 +85,9 @@ func (s *Server) apiUpdateService(w http.ResponseWriter, r *http.Request, m modu
 		ServiceName: sv.Name, StackName: sv.Stack,
 		Source: "module", TriggeredBy: "module:" + m.Name,
 	})
-	d, err := s.Docker.ForceUpdate(r.Context(), sv.ID, nil)
+	deployCtx, cancel := deployContext(r.Context())
+	defer cancel()
+	d, err := s.Docker.ForceUpdate(deployCtx, sv.ID, nil)
 	finish(d.OldDigest, d.NewDigest, err)
 	logWarnings(d)
 	if err != nil {
@@ -159,7 +161,9 @@ func (s *Server) apiCreateService(w http.ResponseWriter, r *http.Request, m modu
 	finish, _ := s.DB.StartDeploy(store.DeployEvent{
 		ServiceName: in.Name, Source: "module", TriggeredBy: "module:" + m.Name,
 	})
-	_, err = s.Docker.CreateService(r.Context(), docker.NewService{
+	deployCtx, cancel := deployContext(r.Context())
+	defer cancel()
+	_, err = s.Docker.CreateService(deployCtx, docker.NewService{
 		Name: in.Name, Image: image, Replicas: in.Replicas,
 		Env: in.Env, Networks: []string{self.Network}, Labels: labels, RegistryAuth: auth,
 	})
@@ -197,7 +201,9 @@ func (s *Server) apiSetServiceImage(w http.ResponseWriter, r *http.Request, m mo
 		ServiceName: sv.Name, StackName: sv.Stack,
 		Source: "module", TriggeredBy: "module:" + m.Name,
 	})
-	d, err := s.Docker.RollOut(r.Context(), sv.ID, in.Tag, func(image string, labels map[string]string) (string, error) {
+	deployCtx, cancel := deployContext(r.Context())
+	defer cancel()
+	d, err := s.Docker.RollOut(deployCtx, sv.ID, in.Tag, func(image string, labels map[string]string) (string, error) {
 		if labels[labelOwner] != m.Name {
 			return "", errors.New("service ownership changed")
 		}
@@ -253,11 +259,11 @@ func corePort(addr string) string {
 	return cmp.Or(port, "8080")
 }
 
-// deployModule creates the service that makes a module appear in the panel: the
-// labels, the overlay network and the core's address are filled in here.
 var errModuleExists = errors.New("a module with this name is already installed")
 var errModuleStorage = errors.New("the module storage node is unavailable")
 
+// deployModule creates the service with the labels the panel uses for discovery
+// and supplies the overlay network and the core's address when available.
 func (s *Server) deployModule(ctx context.Context, m moduleInstall, registryHost, auth string, entry *modules.CatalogEntry, selection *catalogVolumeSelection) (string, error) {
 	m.Name, m.Image = strings.TrimSpace(m.Name), strings.TrimSpace(m.Image)
 	m.Port, m.Service = strings.TrimSpace(m.Port), strings.TrimSpace(m.Service)
@@ -322,7 +328,9 @@ func (s *Server) deployModule(ctx context.Context, m moduleInstall, registryHost
 			spec.Mounts = []mount.Mount{{Type: mount.TypeVolume, Source: source, Target: volume.MountPath}}
 		}
 	}
-	_, err = s.Docker.CreateService(ctx, spec)
+	deployCtx, cancel := deployContext(ctx)
+	defer cancel()
+	_, err = s.Docker.CreateService(deployCtx, spec)
 	if err != nil {
 		return "", err
 	}

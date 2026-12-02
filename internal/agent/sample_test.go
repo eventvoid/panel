@@ -13,7 +13,8 @@ import (
 
 func TestStatsSampleSharesWorkAcrossCallers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c := &Collector{}
+		now := time.Now()
+		c := &Collector{sampleNow: func() time.Time { return now }}
 		release := make(chan struct{})
 		var calls atomic.Int32
 		collect := func(ctx context.Context, service string) ([]docker.TaskStats, error) {
@@ -56,7 +57,7 @@ func TestStatsSampleSharesWorkAcrossCallers(t *testing.T) {
 		if _, err := c.sample(t.Context(), "db", collect); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(sampleTTL)
+		now = now.Add(sampleTTL)
 		if _, err := c.sample(t.Context(), "web", collect); err != nil {
 			t.Fatal(err)
 		}

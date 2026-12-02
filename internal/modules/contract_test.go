@@ -12,7 +12,7 @@ func fetch(t *testing.T, body string) (Manifest, error) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(body)) }))
 	defer srv.Close()
-	r := NewRegistry(nil, "secret")
+	r := NewRegistry(nil, "secret", nil)
 	m := Module{Name: "m", BaseURL: srv.URL}
 	err := r.fetchManifest(context.Background(), &m)
 	return m.Manifest, err
@@ -56,7 +56,7 @@ func TestRoleForUsesTheLongestDeclaredPrefix(t *testing.T) {
 	}}}
 	for path, want := range map[string]string{
 		"/":                 "viewer",
-		"/report":           "viewer", // the module's own XHR needs no contribution of its own
+		"/report":           "viewer", // inherits the role declared at /
 		"/service":          "operator",
 		"/service/42":       "operator",
 		"/servicex":         "viewer", // not a segment boundary

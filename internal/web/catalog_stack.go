@@ -188,11 +188,13 @@ func (s *Server) installCatalogStack(ctx context.Context, entry modules.CatalogE
 		}
 		return "", cause
 	}
-	if _, err := s.Docker.DeployStack(ctx, name, compose, nil, nil); err != nil {
+	deployCtx, cancel := deployContext(ctx)
+	defer cancel()
+	if _, err := s.Docker.DeployStack(deployCtx, name, compose, nil, nil); err != nil {
 		log.Printf("deploying module stack %s: %v", name, err)
 		return rollback(backendProblem(http.StatusBadGateway, "docker_error", err))
 	}
-	if err := s.waitForCatalogStack(ctx, entry.ID, name, plan.count); err != nil {
+	if err := s.waitForCatalogStack(deployCtx, entry.ID, name, plan.count); err != nil {
 		return rollback(err)
 	}
 	return name + "_module", nil

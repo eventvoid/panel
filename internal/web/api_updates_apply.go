@@ -28,10 +28,10 @@ type updateStartedOutput struct{ Body apiUpdateStarted }
 
 // panelUpdateDelay leaves the answer time to reach the client: moving the
 // panel's own service replaces the process that is writing it.
-const panelUpdateDelay = time.Second
+var panelUpdateDelay = time.Second
 
 func (s *Server) registerUpdateApply(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "apply-update", Method: http.MethodPost, Path: "/api/v1/updates/apply",
@@ -97,7 +97,9 @@ func (s *Server) registerUpdateApply(api huma.API) {
 		// Agents first, and synchronously: a failure here leaves the panel alone.
 		if s.AgentService != "" {
 			finish, _ := s.DB.StartDeploy(store.DeployEvent{ServiceName: s.AgentService, Source: "update", TriggeredBy: me.Username})
-			d, err := s.Docker.UpdateImage(ctx, s.AgentService, agentTag)
+			deployCtx, cancel := deployContext(ctx)
+			d, err := s.Docker.UpdateImage(deployCtx, s.AgentService, agentTag)
+			cancel()
 			finish(d.OldDigest, d.NewDigest, err)
 			logWarnings(d)
 			if err != nil {
@@ -111,7 +113,9 @@ func (s *Server) registerUpdateApply(api huma.API) {
 			defer s.updating.Store(false)
 			time.Sleep(panelUpdateDelay)
 			finish, _ := s.DB.StartDeploy(store.DeployEvent{ServiceName: self.Service, Source: "update", TriggeredBy: me.Username})
-			d, err := s.Docker.UpdateImage(context.Background(), self.Service, targetTag)
+			deployCtx, cancel := deployContext(ctx)
+			d, err := s.Docker.UpdateImage(deployCtx, self.Service, targetTag)
+			cancel()
 			finish(d.OldDigest, d.NewDigest, err)
 			logWarnings(d)
 			if err != nil {
@@ -119,7 +123,9 @@ func (s *Server) registerUpdateApply(api huma.API) {
 				log.Printf("update to %s: %v", tag, err)
 				if s.AgentService != "" && agentRollout.Image != "" {
 					rbFinish, _ := s.DB.StartDeploy(store.DeployEvent{ServiceName: s.AgentService, Source: "rollback", TriggeredBy: "panel"})
-					rbDeploy, rbErr := s.Docker.Rollback(context.Background(), s.AgentService, agentRollout.Image)
+					rollbackCtx, cancel := deployContext(ctx)
+					defer cancel()
+					rbDeploy, rbErr := s.Docker.Rollback(rollbackCtx, s.AgentService, agentRollout.Image)
 					rbFinish(rbDeploy.OldDigest, rbDeploy.NewDigest, rbErr)
 					logWarnings(rbDeploy)
 					if rbErr != nil {

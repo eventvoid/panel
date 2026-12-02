@@ -46,7 +46,7 @@ type apiJoinRotate struct {
 type nodeOutput struct{ Body apiNode }
 
 func (s *Server) registerNodeActions(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "set-node-availability", Method: http.MethodPut, Path: "/api/v1/nodes/{id}/availability",

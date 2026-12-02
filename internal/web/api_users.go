@@ -41,7 +41,7 @@ type tokenListOutput struct {
 }
 
 func (s *Server) registerUsers(api huma.API) {
-	admin := huma.Middlewares{s.humaAuth(api, store.RoleAdmin)}
+	admin := s.humaAuth(api, store.RoleAdmin)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "list-users", Method: http.MethodGet, Path: "/api/v1/users",

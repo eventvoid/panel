@@ -18,10 +18,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -62,16 +64,15 @@ type Manifest struct {
 type Contribution struct {
 	Slot  string `json:"slot"`
 	Title string `json:"title"`
-	Path  string `json:"path"` // below /modules/<name>
+	Path  string `json:"path"` // on the module's HTTP service
 	// Role is the lowest role that may see this and reach its path.
 	Role string `json:"role,omitempty"`
 	// Match narrows a service.tab to services that carry all these labels.
 	Match map[string]string `json:"match,omitempty"`
 }
 
-// validate checks the manifest and drops what this core does not know. A
-// contribution is refused rather than guessed at: its role is a security
-// decision.
+// validate skips unknown slots for compatibility and rejects the whole manifest
+// if a contribution to a known slot is invalid.
 func (m *Manifest) validate() error {
 	switch {
 	case m.Contract == 0:
@@ -155,8 +156,13 @@ type Module struct {
 	BaseURL      string
 	PullRegistry string
 	Manifest     Manifest
+	Requested    []string
+	Approved     []string
+	Pending      []string
+	effective    []string
 	State        string
 	Err          string // why it is not ready
+	LabelError   string
 	CatalogError string
 	serviceID    string
 	approval     *catalogApproval
@@ -177,16 +183,26 @@ func classify(running, desired uint64, failure string, fetch error) (state, msg 
 	}
 }
 
-func (m Module) Allowed(perm string) bool {
-	return slices.Contains(m.Manifest.Permissions, perm)
+func (m Module) Has(perm string) bool {
+	return slices.Contains(m.effective, perm)
+}
+
+func (m Module) CatalogManaged() bool {
+	return m.approval != nil || m.CatalogError != ""
+}
+
+type ApprovalReader interface {
+	GetModuleApproval(context.Context, string) ([]string, error)
 }
 
 type Registry struct {
-	dk     *docker.Client
-	secret []byte
-	http   *http.Client
+	dk        *docker.Client
+	secret    []byte
+	http      *http.Client
+	approvals ApprovalReader
 
 	mu         sync.Mutex
+	pinned     []Module
 	cached     []Module
 	at         time.Time
 	generation uint64
@@ -196,6 +212,7 @@ type Registry struct {
 const ttl = 15 * time.Second
 const refreshGrace = 5 * time.Second
 const maxManifestRequests = 8
+const maxManifestBytes = 64 << 10
 
 type discoveryRefresh struct {
 	done       chan struct{}
@@ -203,10 +220,11 @@ type discoveryRefresh struct {
 	err        error
 }
 
-func NewRegistry(dk *docker.Client, secret string) *Registry {
+func NewRegistry(dk *docker.Client, secret string, approvals ApprovalReader) *Registry {
 	return &Registry{
-		dk:     dk,
-		secret: []byte(secret),
+		dk:        dk,
+		secret:    []byte(secret),
+		approvals: approvals,
 		http: &http.Client{
 			Timeout: 5 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -246,49 +264,65 @@ func (r *Registry) list(ctx context.Context, requireFresh bool) ([]Module, error
 			r.mu.Unlock()
 			return cached, nil
 		}
-		if flight != nil {
-			r.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-flight.done:
-			}
-			r.mu.Lock()
-			current := flight.generation == r.generation
-			r.mu.Unlock()
-			if current && flight.err != nil {
-				return nil, flight.err
-			}
-			continue
+		if flight == nil {
+			flight = &discoveryRefresh{done: make(chan struct{}), generation: r.generation}
+			r.refreshing = flight
+			pinned := r.pinned
+			go r.refreshDiscovery(ctx, flight, pinned)
 		}
-		flight = &discoveryRefresh{done: make(chan struct{}), generation: r.generation}
-		r.refreshing = flight
 		r.mu.Unlock()
 
-		mods, err := r.discover(ctx)
-		if err == nil {
-			err = ctx.Err()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-flight.done:
 		}
 		r.mu.Lock()
 		current := flight.generation == r.generation
-		if current && err == nil {
-			r.cached, r.at = mods, time.Now()
-		}
-		flight.err = err
-		r.refreshing = nil
-		close(flight.done)
 		r.mu.Unlock()
-		if current {
-			return mods, err
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if current && flight.err != nil {
+			return nil, flight.err
 		}
 	}
 }
 
-func (r *Registry) discover(ctx context.Context) ([]Module, error) {
+func (r *Registry) refreshDiscovery(ctx context.Context, flight *discoveryRefresh, pinned []Module) {
+	// Allow multiple batches of manifest requests within one refresh interval.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ttl)
+	defer cancel()
+	mods, err := r.discover(ctx, pinned)
+	if err == nil {
+		err = ctx.Err()
+	}
+	r.mu.Lock()
+	if flight.generation == r.generation && err == nil {
+		r.cached, r.at = mods, time.Now()
+	}
+	flight.err = err
+	r.refreshing = nil
+	close(flight.done)
+	r.mu.Unlock()
+}
+
+func (r *Registry) discover(ctx context.Context, pinned []Module) ([]Module, error) {
+	if pinned != nil {
+		mods := slices.Clone(pinned)
+		for i := range mods {
+			r.loadPermissions(ctx, &mods[i])
+		}
+		return mods, nil
+	}
 	svcs, err := r.dk.ServicesWithLabel(ctx, LabelEnabled, "true")
 	if err != nil {
 		return nil, err
 	}
+	return r.discoverServices(ctx, svcs)
+}
+
+func (r *Registry) discoverServices(ctx context.Context, svcs []docker.Service) ([]Module, error) {
 	names := make(map[string]int)
 	for _, sv := range svcs {
 		if sv.Labels[LabelEnabled] == "true" {
@@ -318,10 +352,16 @@ func (r *Registry) discover(ctx context.Context) ([]Module, error) {
 			Name:         name,
 			Version:      sv.Labels[LabelVersion],
 			Service:      sv.Name,
-			BaseURL:      "http://" + sv.Name + ":" + port,
 			PullRegistry: sv.Labels[LabelPullRegistry],
 			serviceID:    sv.ID,
 		}
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil || port[0] == '0' {
+			m.LabelError = LabelPort + " must be a decimal port in the range 1–65535 without leading zeros"
+			m.State, m.Err = StateError, m.LabelError
+			mods = append(mods, m)
+			continue
+		}
+		m.BaseURL = "http://" + sv.Name + ":" + port
 		if names[strings.ToLower(name)] > 1 {
 			m.State, m.Err = StateError, "multiple services use this module name"
 			mods = append(mods, m)
@@ -346,11 +386,37 @@ func (r *Registry) discover(ctx context.Context) ([]Module, error) {
 		wg.Go(func() {
 			defer func() { <-slots }()
 			r.loadManifest(ctx, entry, sv)
+			r.loadPermissions(ctx, entry)
 		})
 	}
 	wg.Wait()
 	slices.SortFunc(mods, func(a, b Module) int { return strings.Compare(a.Name, b.Name) })
 	return mods, nil
+}
+
+func (r *Registry) loadPermissions(ctx context.Context, m *Module) {
+	m.Requested = slices.Compact(slices.Sorted(slices.Values(m.Manifest.Permissions)))
+	switch {
+	case m.approval != nil:
+		if m.OK() {
+			m.Approved = slices.Compact(slices.Sorted(slices.Values(m.approval.Permissions)))
+		}
+	case r.approvals != nil:
+		approved, err := r.approvals.GetModuleApproval(ctx, strings.ToLower(m.Name))
+		if err != nil {
+			log.Printf("module %s: %v", m.Name, err)
+			approved = nil
+		}
+		m.Approved = approved
+	}
+	m.effective, m.Pending = nil, nil
+	for _, perm := range m.Requested {
+		if slices.Contains(m.Approved, perm) {
+			m.effective = append(m.effective, perm)
+		} else {
+			m.Pending = append(m.Pending, perm)
+		}
+	}
 }
 
 func (r *Registry) loadManifest(ctx context.Context, m *Module, sv docker.Service) {
@@ -390,8 +456,15 @@ func (r *Registry) fetchManifest(ctx context.Context, m *Module) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("/manifest returned %s", resp.Status)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&m.Manifest); err != nil {
-		return err
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes+1))
+	if err != nil {
+		return fmt.Errorf("read the manifest: %w", err)
+	}
+	if len(body) > maxManifestBytes {
+		return fmt.Errorf("the manifest is over %d bytes", maxManifestBytes)
+	}
+	if err := json.Unmarshal(body, &m.Manifest); err != nil {
+		return fmt.Errorf("the manifest is not valid: %w", err)
 	}
 	if err := m.Manifest.validate(); err != nil {
 		return err
@@ -418,20 +491,19 @@ func (r *Registry) Refresh(ctx context.Context) {
 	}
 }
 
-// Pin makes the registry answer with exactly these modules and never ask Docker.
-// It is for tests of what sits above discovery.
+// Pin supplies discovered manifests to tests without asking Docker.
 func (r *Registry) Pin(mods ...Module) {
 	r.mu.Lock()
 	r.generation++
-	r.cached, r.at = mods, time.Now().Add(24*time.Hour)
+	r.pinned = append([]Module{}, mods...)
+	r.cached, r.at = r.pinned, time.Time{}
 	r.mu.Unlock()
 }
 
-// Forget drops the cache; call it after installing or removing a module.
+// Forget expires the cache but keeps the catalog token precheck available.
 func (r *Registry) Forget() {
 	r.mu.Lock()
 	r.generation++
-	r.cached = nil
 	r.at = time.Time{}
 	r.mu.Unlock()
 }

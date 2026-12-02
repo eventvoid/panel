@@ -2,7 +2,8 @@
 # Remove modularnost from a server.
 #
 #   sh uninstall.sh              remove the panel stack, keep the data
-#   sh uninstall.sh --purge      also delete the database and the certificates
+#   sh uninstall.sh --purge      also delete the database, certificates and
+#                               configuration, and remove the panel network
 #
 # The swarm is never touched: other stacks may be running on it. If you want the
 # node out of its swarm, the last line of this script tells you the command.
@@ -28,7 +29,7 @@ say() { echo "==> $*"; }
 # The firewall's rules are in the kernel and outlive its service: without this
 # the host would stay closed to everything but SSH, 80, 443 and the nodes. The
 # image to run it from is the one the service used.
-FW_IMAGE=$(docker service inspect "${STACK}_firewall" --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' 2>/dev/null | sed 's/@sha256:.*//' || true)
+FW_IMAGE=$(docker service inspect "${STACK}_firewall" --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' 2>/dev/null || true)
 
 if docker stack ls --format '{{.Name}}' | grep -qx "$STACK"; then
 	say "removing the $STACK stack"
@@ -46,10 +47,20 @@ else
 fi
 
 if [ -n "$FW_IMAGE" ]; then
-	say "removing the firewall chain from this host"
+	say "removing the firewall chains from this host"
 	docker run --rm --network host --cap-add NET_ADMIN -e PANEL_MODE=firewall-clear "$FW_IMAGE" >/dev/null 2>&1 ||
-		echo "could not remove it; on this host: iptables -D INPUT -j MODULARNOST; iptables -F MODULARNOST; iptables -X MODULARNOST (and ip6tables)" >&2
-	say "other nodes of the cluster keep their chain until the same is done there: docker run --rm --network host --cap-add NET_ADMIN -e PANEL_MODE=firewall-clear $FW_IMAGE"
+		cat >&2 <<'EOF'
+could not remove the firewall chains. Run these commands on this host.
+for tool in iptables ip6tables; do
+	"$tool" -D INPUT -j MODULARNOST
+	"$tool" -F MODULARNOST
+	"$tool" -X MODULARNOST
+	"$tool" -D DOCKER-USER -j MODULARNOST-FWD
+	"$tool" -F MODULARNOST-FWD
+	"$tool" -X MODULARNOST-FWD
+done
+EOF
+	say "other nodes of the cluster keep their chains until the same is done there: docker run --rm --network host --cap-add NET_ADMIN -e PANEL_MODE=firewall-clear $FW_IMAGE"
 fi
 
 # A volume stays busy until the stopped task containers are reaped, which
@@ -68,7 +79,7 @@ remove_volume() {
 }
 
 if [ "$PURGE" = yes ]; then
-	say "deleting data: users, webhooks, deploy history, compose files, certificates"
+	say "deleting the database, any certificates, and $CONFIG (including the registry key), and removing the $NET network"
 	failed=0
 	remove_volume "${STACK}_panel-data" || failed=1
 	remove_volume "${STACK}_acme" || failed=1
@@ -76,7 +87,11 @@ if [ "$PURGE" = yes ]; then
 	docker network rm "$NET" >/dev/null 2>&1 || true
 	[ "$failed" = 0 ] || die "some data was left behind, see above"
 else
-	say "kept: volumes ${STACK}_panel-data and ${STACK}_acme, and $CONFIG"
+	if docker volume inspect "${STACK}_acme" >/dev/null 2>&1; then
+		say "kept: volumes ${STACK}_panel-data and ${STACK}_acme, and $CONFIG"
+	else
+		say "kept: volume ${STACK}_panel-data and $CONFIG"
+	fi
 	say "re-running install.sh restores the panel with its users intact"
 	say "to delete them: sh uninstall.sh --purge"
 fi
