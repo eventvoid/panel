@@ -36,6 +36,8 @@ Docker has no cluster-wide stats API. A manager’s socket sees only its own con
 
 [stack.yml](../stack.yml) includes the agent. Set the same fixed `PANEL_MODULE_SECRET` on the panel and agents, and set `PANEL_AGENT_SERVICE` on the panel to the agent service name. On a single node, you can leave `PANEL_AGENT_SERVICE` unset and the panel reads the local socket. See the [resource sizing guide](resource-tuning.md).
 
+Overview reports Linux host CPU and memory. To show free space on the Docker data filesystem, bind-mount a directory from that filesystem read-only into the panel and agents, and set `PANEL_HOST_DISK_PATH` to the mount path inside the containers.
+
 ## Private registry images
 
 In **Settings → Registries**, save a pull token for the registry hostname (for example `ghcr.io` or `registry.example.net:5000`). Select that registry when deploying a stack or installing a module, and use image references from the same host. A stack can select one registry and still use public images. Deploys and webhooks reuse the saved selection. Paste new credentials under the same host to rotate the token.
