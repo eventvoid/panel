@@ -3,7 +3,7 @@ version: "3.8"
 services:
   panel:
     # Published by CI; override with PANEL_IMAGE to run a locally built one.
-    image: ${PANEL_IMAGE:-ghcr.io/modularnost/panel:0.11.0@sha256:63e6dcd361f82e8bc6dbe4ff770967d3e1e2f45ba5ec331ed702b0bfeadf6178}
+    image: ${PANEL_IMAGE:-ghcr.io/modularnost/panel:0.12.0@sha256:3d2b62973c681013b1dbb33a6f8f78f6fb8470d21d6dec043d0eb6468ba794da}
     environment:
       PANEL_ADMIN_PASSWORD: ${PANEL_ADMIN_PASSWORD:?set PANEL_ADMIN_PASSWORD}
       # Shared with the agents below; must be a fixed value, not the per-start default.
@@ -27,7 +27,7 @@ services:
   # socket, never reachable from outside the overlay network. ":ro" only stops
   # writes to the socket file, not API calls: treat the agent as root-equivalent.
   agent:
-    image: ${PANEL_IMAGE:-ghcr.io/modularnost/panel:0.11.0@sha256:63e6dcd361f82e8bc6dbe4ff770967d3e1e2f45ba5ec331ed702b0bfeadf6178}
+    image: ${PANEL_IMAGE:-ghcr.io/modularnost/panel:0.12.0@sha256:3d2b62973c681013b1dbb33a6f8f78f6fb8470d21d6dec043d0eb6468ba794da}
     environment:
       PANEL_MODE: agent
       PANEL_MODULE_SECRET: ${PANEL_MODULE_SECRET:?set PANEL_MODULE_SECRET}
