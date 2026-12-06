@@ -1737,6 +1737,10 @@
       "Service": {
         "additionalProperties": false,
         "properties": {
+          "completed": {
+            "description": "All replicas of this one-shot workload exited successfully",
+            "type": "boolean"
+          },
           "desired": {
             "format": "int64",
             "minimum": 0,

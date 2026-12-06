@@ -22,8 +22,12 @@ function nodeIssues(node: NodeUsage): string[] {
   return issues;
 }
 
+function needsAttention(service: Service) {
+  return !service.completed && service.running < service.desired;
+}
+
 function serviceOrder(a: Service, b: Service) {
-  return Number(a.running >= a.desired) - Number(b.running >= b.desired) || a.name.localeCompare(b.name);
+  return Number(needsAttention(b)) - Number(needsAttention(a)) || a.name.localeCompare(b.name);
 }
 
 function Workloads({ services }: { services: Service[] }) {
@@ -35,7 +39,7 @@ function Workloads({ services }: { services: Service[] }) {
     else groups.set(stack, [service]);
   }
   const ordered = [...groups].sort(([nameA, a], [nameB, b]) =>
-    Number(a[0].running >= a[0].desired) - Number(b[0].running >= b[0].desired) || nameA.localeCompare(nameB));
+    Number(needsAttention(b[0])) - Number(needsAttention(a[0])) || nameA.localeCompare(nameB));
   if (!ordered.length) return <p>No services yet.</p>;
   return (
     <ul className="dashboard-list dashboard-workloads">
@@ -49,8 +53,8 @@ function Workloads({ services }: { services: Service[] }) {
               <li key={s.id} className="dashboard-service-row">
                 <Link className="dashboard-service-link" to={`/services/${s.id}`}>
                   <span>{s.name}</span>
-                  <Chip tone={s.running < s.desired ? "bad" : s.desired ? "ok" : ""}>
-                    {s.desired || s.running ? `${s.running} / ${s.desired} replicas` : "Scaled to zero"}
+                  <Chip tone={needsAttention(s) ? "bad" : s.desired ? "ok" : ""}>
+                    {s.completed ? "Completed" : s.desired || s.running ? `${s.running} / ${s.desired} replicas` : "Scaled to zero"}
                   </Chip>
                 </Link>
               </li>
@@ -113,7 +117,7 @@ export function Dashboard() {
   const services = useQuery({
     queryKey: ["services"],
     queryFn: () => call(api.listServices()),
-    refetchInterval: ({ state: { data } }) => data?.some((s) => s.running < s.desired) ? 3000 : 10_000,
+    refetchInterval: ({ state: { data } }) => data?.some(needsAttention) ? 3000 : 10_000,
   });
   const deploys = useQuery({
     queryKey: ["deploys", "overview"],
@@ -129,7 +133,7 @@ export function Dashboard() {
   const serviceRows = services.isError && !retryableQueryError(services.error) ? undefined : services.data;
   const deployRows = deploys.isError && !retryableQueryError(deploys.error) ? undefined : deploys.data;
   const nodeRows = nodes.isError && !retryableQueryError(nodes.error) ? undefined : nodes.data;
-  const affectedServices = (serviceRows ?? []).filter((s) => s.running < s.desired)
+  const affectedServices = (serviceRows ?? []).filter(needsAttention)
     .sort((a, b) => Number(a.running > 0) - Number(b.running > 0) || a.name.localeCompare(b.name));
   const orderedNodes = (nodeRows ?? []).map((node) => ({ node, issues: nodeIssues(node) }))
     .sort((a, b) => Number(!a.issues.length) - Number(!b.issues.length) || a.node.name.localeCompare(b.node.name));
@@ -159,7 +163,7 @@ export function Dashboard() {
           {affectedServices.length > overviewLimit && <p><Link to="/services">All services</Link></p>}
         </section>
       ) : services.isSuccess && !!serviceRows?.some((s) => s.desired > 0) && (
-        <p className="dashboard-summary muted">All services meet their replica targets.</p>
+        <p className="dashboard-summary muted">No workloads need attention.</p>
       )}
       <div className="dashboard-panels">
         <section className="dashboard-panel" aria-labelledby="overview-workloads">
