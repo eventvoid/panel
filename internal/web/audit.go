@@ -45,7 +45,7 @@ func (s *Server) auditRequests(next http.Handler) http.Handler {
 			return
 		}
 
-		event.ClientIP = clientIP(r, s.TrustedProxies)
+		event.ClientIP = clientIP(r, s.trustedProxyPrefixes())
 		r = r.WithContext(context.WithValue(r.Context(), auditKey{}, &event))
 		rw := &auditResponse{ResponseWriter: w}
 		next.ServeHTTP(rw, r)

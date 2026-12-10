@@ -73,7 +73,11 @@ curl -fsS -H "Authorization: Bearer ${PANEL_API_TOKEN}" \
   https://panel.example.com/api/v1/services
 ```
 
-Sign-in attempts are slowed down per client address and per user name: after five wrong passwords the wait doubles, up to a minute, and the answer is `429` with `Retry-After`. Behind a proxy the panel sees the proxy's address for every client, so it reads the client from `X-Forwarded-For` only when the request comes from an address in `PANEL_TRUSTED_PROXIES`; the installer sets it to its own network. For HTTPS terminated by a proxy, configure the same setting so the panel recognizes `X-Forwarded-Proto: https`. Over HTTPS, the panel sets secure session cookies and sends a one-year HSTS policy with its web UI responses. The policy applies only to the panel's hostname. Do not put a range there that clients can reach the panel from.
+After five wrong passwords, the sign-in delay doubles per client address and per user name, up to a minute. During the delay the panel returns `429` with `Retry-After`. Behind a proxy the panel sees the proxy's address for every client, so it reads the client from `X-Forwarded-For` only when the request comes from a trusted proxy.
+
+The panel combines the task addresses from `PANEL_TRUSTED_PROXY_SERVICE` with any addresses or ranges in `PANEL_TRUSTED_PROXIES`. The standalone installer sets the service name for its Traefik instance. The existing-Swarm installer publishes the panel directly and leaves both settings unset. Limit any configured ranges to addresses reserved for proxies.
+
+The same trust check applies to `X-Forwarded-Proto: https` when a proxy terminates HTTPS. Over HTTPS, the panel sets secure session cookies and sends a one-year HSTS policy with its web UI responses. The policy applies only to the panel's hostname.
 
 Expired sessions and API tokens are cleaned up at startup and every six hours.
 

@@ -67,8 +67,9 @@ type Server struct {
 	volumeMu   sync.Mutex
 	stackLocks map[string]*stackLock
 
-	// TrustedProxies are the peers allowed to supply forwarding headers.
+	// TrustedProxies contains the static prefixes for forwarding headers.
 	TrustedProxies []netip.Prefix
+	proxySnapshot  atomic.Pointer[[]netip.Prefix]
 	logins         loginLimiter
 	passwordChecks atomic.Int32
 	hookRequests   webhookLimiter
@@ -262,7 +263,7 @@ func traefikLabels(service, host, port, entrypoint, resolver string) map[string]
 // hook is the entry point for CI and registries: the secret is in the path, the
 // body is ignored.
 func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
-	if wait := s.hookRequests.take(clientIP(r, s.TrustedProxies), time.Now()); wait > 0 {
+	if wait := s.hookRequests.take(clientIP(r, s.trustedProxyPrefixes()), time.Now()); wait > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(wait)))
 		http.Error(w, "too many webhook requests", http.StatusTooManyRequests)
 		return
