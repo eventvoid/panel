@@ -407,6 +407,7 @@ PROXY_ENV="      PANEL_TRUSTED_PROXY_SERVICE: \"${STACK}_traefik\""
 PUBLICATION="      labels:
         - traefik.enable=true
         - traefik.http.routers.panel.rule=Host(\`$DOMAIN\`)
+        - traefik.http.routers.panel.priority=1000000
         - traefik.http.routers.panel.entrypoints=$ENTRYPOINT
 $TLS_LABELS
         - traefik.http.services.panel.loadbalancer.server.port=8080"

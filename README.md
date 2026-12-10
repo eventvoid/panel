@@ -147,11 +147,7 @@ export PANEL_ADMIN_PASSWORD PANEL_MODULE_SECRET
 docker stack deploy -c stack.yml panel
 ```
 
-If you use an existing Traefik, remove the panel's `8080:8080` port mapping,
-attach the panel to Traefik's overlay network and add a router for the panel's
-hostname targeting container port `8080`. Keep the panel and agents on their
-shared stack network. Set `PANEL_AGENT_SERVICE` to `<stack-name>_agent` if
-the stack is named anything other than `panel`.
+If you use an existing Traefik, remove the panel's `8080:8080` port mapping, attach the panel to Traefik's overlay network and add a router for the panel's hostname targeting container port `8080`. Set a high priority such as `1000000` on the panel's router so it takes precedence for the panel's hostname. Keep the panel and agents on their shared stack network. Set `PANEL_AGENT_SERVICE` to `<stack-name>_agent` if the stack is named anything other than `panel`.
 
 Set `PANEL_TRUSTED_PROXY_SERVICE` to your reverse proxy's Swarm service name (for example, `panel_traefik`), or set `PANEL_TRUSTED_PROXIES` to its fixed addresses.
 
