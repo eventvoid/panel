@@ -19,7 +19,7 @@ const (
 var errPasswordChecksBusy = errors.New("password checks are busy")
 
 func (s *Server) authenticatePassword(r *http.Request, name, pass string) (store.User, time.Duration, error) {
-	ip, user := loginKeys(r, s.TrustedProxies, name)
+	ip, user := loginKeys(r, s.trustedProxyPrefixes(), name)
 	finish, wait := s.logins.reserve(ip, user)
 	if wait > 0 {
 		return store.User{}, wait, nil
@@ -98,7 +98,7 @@ func (s *Server) sessionCookieAttrs(r *http.Request) *http.Cookie {
 }
 
 func (s *Server) isHTTPS(r *http.Request) bool {
-	return r.TLS != nil || (isTrusted(peerAddr(r.RemoteAddr), s.TrustedProxies) &&
+	return r.TLS != nil || (isTrusted(peerAddr(r.RemoteAddr), s.trustedProxyPrefixes()) &&
 		r.Header.Get("X-Forwarded-Proto") == "https")
 }
 

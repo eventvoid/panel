@@ -22,7 +22,7 @@ docker service create --name hello_module \
   hello-module:latest
 ```
 
-Open **Hello** in the panel once it discovers the service. See the [module guide](../../docs/modules.md) for discovery and the HTTP contract.
+After discovery, open **Modules → Installed** as an administrator and select **Approve** for this module. Then open **Hello** in the panel. See the [module guide](../../docs/modules.md) for discovery and the HTTP contract.
 
 ## Environment variables
 

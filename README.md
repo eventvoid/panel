@@ -14,6 +14,7 @@
 
 ## What it does
 
+- **Overview** — workloads grouped by stack, services below their replica targets, node resource usage, and recent deployments. Successfully completed one-shot services are marked **Completed**. See [Navigation](docs/operations.md#navigation) for the sidebar and service pages.
 - Browse live Swarm stacks and services, inspect replicas, images and digests, stream logs by replica, and edit Traefik routing labels through a form.
 - Deploy saved Compose files, redeploy services from the registry, trigger updates from CI, and review deploy history and the [audit log](docs/operations.md#audit-log). See the [operations guide](docs/operations.md).
 - Manage [networks](docs/operations.md#networks), [nodes](docs/operations.md#nodes), and [Swarm secrets, configs and local volumes](docs/swarm-resources.md).
@@ -144,11 +145,9 @@ export PANEL_ADMIN_PASSWORD PANEL_MODULE_SECRET
 docker stack deploy -c stack.yml panel
 ```
 
-If you use an existing Traefik, remove the panel's `8080:8080` port mapping,
-attach the panel to Traefik's overlay network and add a router for the panel's
-hostname targeting container port `8080`. Keep the panel and agents on their
-shared stack network. Set `PANEL_AGENT_SERVICE` to `<stack-name>_agent` if
-the stack is named anything other than `panel`.
+If you use an existing Traefik, remove the panel's `8080:8080` port mapping, attach the panel to Traefik's overlay network and add a router for the panel's hostname targeting container port `8080`. Set a high priority such as `1000000` on the panel's router so it takes precedence for the panel's hostname. Keep the panel and agents on their shared stack network. Set `PANEL_AGENT_SERVICE` to `<stack-name>_agent` if the stack is named anything other than `panel`.
+
+Set `PANEL_TRUSTED_PROXY_SERVICE` to your reverse proxy's Swarm service name (for example, `panel_traefik`), or set `PANEL_TRUSTED_PROXIES` to its fixed addresses.
 
 On a cluster with multiple managers, pin the panel to the manager that holds its SQLite volume to prevent Swarm from starting it on another manager, where it can open an empty database, create a new admin, and show no deploy history. See [panel update and roll back](docs/operations.md#panel-update-and-roll-back) for updating a manual deployment.
 
@@ -181,8 +180,8 @@ To run your own build instead:
 
 ```sh
 docker build -t modularnost:latest .
-PANEL_IMAGE=modularnost:latest PANEL_ADMIN_PASSWORD=<password> \
-  PANEL_MODULE_SECRET=<secret> docker stack deploy -c stack.yml panel
+export PANEL_ADMIN_PASSWORD PANEL_MODULE_SECRET
+PANEL_IMAGE=modularnost:latest docker stack deploy -c stack.yml panel
 ```
 
 On a multi-node cluster the image must come from a registry every node can
@@ -204,6 +203,7 @@ still permits Docker API calls. Keep the socket private.
 | `PANEL_AGENT_PUBLIC_KEY` | unset | raw standard base64 Ed25519 public key for agent requests; if unset, the agent checks legacy tokens using `PANEL_MODULE_SECRET` |
 | `PANEL_AGENT_PROBE_KEY` | unset | 32-byte hex key for registry probes; required with `PANEL_AGENT_PUBLIC_KEY`, derived from `PANEL_MODULE_SECRET` on legacy agents |
 | `PANEL_MODE` | unset (panel) | `agent` serves node stats and local Docker operations, `firewall` applies node firewall rules, `firewall-clear` removes those rules and exits, and `node-credentials` reads the master secret from stdin, prints the two agent keys and firewall token, and exits |
+| `PANEL_HOST_DISK_PATH` | unset | optional mount on the Docker data filesystem for the Overview disk reading |
 | `PANEL_NODE` | Docker node name for the agent, OS hostname for the firewall | node name reported to the panel |
 | `PANEL_CORE_URL` | unset | panel URL required in `firewall` mode |
 | `PANEL_FIREWALL_TOKEN` | unset | firewall token for authenticating to the panel; falls back to derivation from `PANEL_MODULE_SECRET` |
@@ -216,6 +216,7 @@ still permits Docker API calls. Keep the socket private.
 | `PANEL_UPDATE_CHECK` | on | `off` stops the panel from asking GitHub for new releases |
 | `PANEL_STACK_FILE` | unset | the installer's compose file, mounted into the panel: an update from the panel retags its image lines |
 | `PANEL_REGISTRY_KEY_FILE` | unset | path to a file with a 32-byte hex key for saved private registry tokens |
+| `PANEL_TRUSTED_PROXY_SERVICE` | unset | reverse proxy's Swarm service name. The panel resolves its task addresses every 30 seconds |
 | `PANEL_TRUSTED_PROXIES` | unset | addresses or CIDR ranges of the proxies in front of the panel, comma separated; see [Users and API tokens](docs/operations.md#users-and-api-tokens) |
 
 The container health check uses `PANEL_ADDR` to reach `/healthz` in panel

@@ -1,8 +1,10 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -46,6 +48,27 @@ func TestClientIP(t *testing.T) {
 		}
 		if got := clientIP(c.r, tr); got != c.want {
 			t.Errorf("%s: got %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+func TestClientIPIgnoresForwardingFromOverlayPeer(t *testing.T) {
+	s := &Server{}
+	err := s.refreshTrustedProxies(t.Context(), "panel_traefik", func(context.Context, string, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		peer, xff, want string
+	}{
+		{"10.0.0.20:1234", "198.51.100.2", "10.0.0.20"},
+		{"10.0.0.5:1234", "198.51.100.2", "198.51.100.2"},
+		{"10.0.0.5:1234", "198.51.100.2, 10.0.0.20", "10.0.0.20"},
+	} {
+		if got := clientIP(req(tc.peer, tc.xff), s.trustedProxyPrefixes()); got != tc.want {
+			t.Errorf("clientIP for %s with XFF %q = %q, want %q", tc.peer, tc.xff, got, tc.want)
 		}
 	}
 }

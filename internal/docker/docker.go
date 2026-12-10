@@ -48,6 +48,7 @@ type Service struct {
 	Digest    string // sha256:... when pinned
 	Running   uint64
 	Desired   uint64
+	Completed bool
 	Mode      string // replicated | global
 	Labels    map[string]string
 	Ports     []PublishedPort
@@ -105,10 +106,13 @@ func (c *Client) listServices(ctx context.Context, filters client.Filters) ([]Se
 	for _, s := range list.Items {
 		out = append(out, serviceView(s, running, scheduled))
 	}
+	if err := c.markCompletedServices(ctx, list.Items, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
-// Service reads only the service and its currently scheduled tasks.
+// Service reads the service and its tasks.
 func (c *Client) Service(ctx context.Context, id string) (Service, bool, error) {
 	if !nameRe.MatchString(id) {
 		return Service{}, false, nil
@@ -129,7 +133,11 @@ func (c *Client) Service(ctx context.Context, id string) (Service, bool, error) 
 	if err != nil {
 		return Service{}, false, err
 	}
-	return serviceView(s, runningTasks(tasks.Items), scheduledTasks(tasks.Items)), true, nil
+	views := []Service{serviceView(s, runningTasks(tasks.Items), scheduledTasks(tasks.Items))}
+	if err := c.markCompletedServices(ctx, []swarm.Service{s}, views); err != nil {
+		return Service{}, false, err
+	}
+	return views[0], true, nil
 }
 
 func serviceView(s swarm.Service, running, scheduled map[string]uint64) Service {

@@ -42,8 +42,11 @@ service address.
 When running the example unchanged under a name other than `metrics`, also
 set `PANEL_MODULE_NAME` to the value of its `panel.module.name` label.
 
-The module shows up in the panel's menu within 15 seconds. If it doesn't, open
-the Modules page — the reason is printed there instead of the `ok` status.
+Open **Modules → Installed** as an administrator after discovery and select
+**Approve** to grant the permissions requested by the manifest. The entry
+shows a discovery error if the panel could not load the module. A ready module
+with a navigation contribution appears in the menu for the roles allowed by
+that contribution.
 
 ## The contract
 
@@ -277,11 +280,7 @@ stores nothing, and the token can't be forged without that secret.
 | `POST /internal/services` | `service:create` | creates a service from `{name, image, env, labels, replicas}`; `201` |
 | `POST /internal/services/{name}/image` | `service:create` | moves a service **this module created** to the tag `{"tag": "..."}`, new task first; `403` for any other |
 
-A service made through `POST /internal/services` joins the panel's network and
-publishes no port: route traffic to it with Traefik labels. Labels that start
-with `panel.` are refused, and the core adds `panel.owner=<module>` itself, which
-is what lets only that module move the service to another image. Both calls are
-recorded in deploy history as `module:<name>`.
+A service made through `POST /internal/services` joins the panel's network and publishes no port. Traefik HTTP router, service, and middleware names must match the service name or start with it followed by a hyphen, and routers cannot set `priority`. The core refuses all other `traefik.*` labels except `traefik.enable` and the `network` and `lbswarm` labels under `traefik.swarm.*` and `traefik.docker.*`. The core reserves `panel.*` and adds `panel.owner=<module>` so only that module can move the service to another image. Both calls are recorded in deploy history as `module:<name>`.
 
 For authenticated pulls, save a pull-only token for the registry in the panel.
 As a Swarm administrator, add `panel.module.pull-registry=<host[:port]>` to the

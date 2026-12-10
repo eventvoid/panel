@@ -2,9 +2,10 @@
 
 The release is created by CI with generated notes: a list of merged pull
 requests. The panel shows the release body as the changelog on its Updates page,
-so write the part above that list by hand right after the tag is pushed, with
-`gh release edit vX.Y.Z --notes-file <file>`, and keep the generated
-`## What's Changed` list below it.
+so prepare the part above that list by hand. Wait for the tag workflow to
+publish and verify the image signature and create the release. Then run
+`gh release edit vX.Y.Z --notes-file <file>` with your notes followed by the
+generated `## What's Changed` list.
 
 Delete a section that has nothing to say. Do not leave it empty.
 

@@ -109,6 +109,43 @@ type moduleService struct {
 	Replicas uint64            `json:"replicas"`
 }
 
+func validateModuleServiceLabels(name string, labels map[string]string) error {
+	name = strings.ToLower(name)
+	for key := range labels {
+		if strings.HasPrefix(key, "panel.") {
+			return errors.New("labels: panel.* is the panel's, got " + strconv.Quote(key))
+		}
+		if label, ok := strings.CutPrefix(strings.ToLower(key), "traefik."); ok && !moduleTraefikLabelAllowed(name, label) {
+			return errors.New("labels: reserved label " + strconv.Quote(key))
+		}
+	}
+	return nil
+}
+
+func moduleTraefikLabelAllowed(name, label string) bool {
+	switch label {
+	case "enable", "swarm.network", "docker.network", "swarm.lbswarm", "docker.lbswarm":
+		return true
+	}
+	path, ok := strings.CutPrefix(label, "http.")
+	if !ok {
+		return false
+	}
+	kind, path, _ := strings.Cut(path, ".")
+	resource, field, ok := strings.Cut(path, ".")
+	if !ok || field == "" || (resource != name && !strings.HasPrefix(resource, name+"-")) {
+		return false
+	}
+	switch kind {
+	case "routers":
+		return field != "priority"
+	case "services", "middlewares":
+		return true
+	default:
+		return false
+	}
+}
+
 func (m moduleService) validate() error {
 	if !docker.ValidName(m.Name) {
 		return errors.New("name: letters, digits, dot, dash and underscore only")
@@ -116,10 +153,8 @@ func (m moduleService) validate() error {
 	if strings.TrimSpace(m.Image) == "" {
 		return errors.New("image is required")
 	}
-	for k := range m.Labels {
-		if strings.HasPrefix(k, "panel.") {
-			return errors.New("labels: panel.* is the panel's, got " + strconv.Quote(k))
-		}
+	if err := validateModuleServiceLabels(m.Name, m.Labels); err != nil {
+		return err
 	}
 	for _, e := range m.Env {
 		if !envRe.MatchString(e) {
