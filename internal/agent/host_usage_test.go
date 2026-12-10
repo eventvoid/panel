@@ -8,7 +8,11 @@ import (
 )
 
 func TestHostUsageRequiresAgentToken(t *testing.T) {
-	handler := Routes("agent-secret", "node", nil)
+	creds, err := NewCredentials("agent-secret", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := Routes(creds, "node", nil)
 	for _, tt := range []struct {
 		token string
 		code  int
