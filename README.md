@@ -14,7 +14,7 @@
 
 ## What it does
 
-- **Overview** — workloads grouped by stack, services below their replica targets, node resource usage, and recent deployments. Successfully completed one-shot services are marked **Completed**.
+- **Overview** — workloads grouped by stack, services below their replica targets, node resource usage, and recent deployments. Successfully completed one-shot services are marked **Completed**. See [Navigation](docs/operations.md#navigation) for the sidebar and service pages.
 - Browse live Swarm stacks and services, inspect replicas, images and digests, stream logs by replica, and edit Traefik routing labels through a form.
 - Deploy saved Compose files, redeploy services from the registry, trigger updates from CI, and review deploy history and the [audit log](docs/operations.md#audit-log). See the [operations guide](docs/operations.md).
 - Manage [networks](docs/operations.md#networks), [nodes](docs/operations.md#nodes), and [Swarm secrets, configs and local volumes](docs/swarm-resources.md).
@@ -184,8 +184,8 @@ To run your own build instead:
 
 ```sh
 docker build -t modularnost:latest .
-PANEL_IMAGE=modularnost:latest PANEL_ADMIN_PASSWORD=<password> \
-  PANEL_MODULE_SECRET=<secret> docker stack deploy -c stack.yml panel
+export PANEL_ADMIN_PASSWORD PANEL_MODULE_SECRET
+PANEL_IMAGE=modularnost:latest docker stack deploy -c stack.yml panel
 ```
 
 On a multi-node cluster the image must come from a registry every node can

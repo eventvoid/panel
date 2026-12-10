@@ -1,8 +1,16 @@
 # Operations
 
+## Navigation
+
+**Overview** is the landing page. It groups workloads by stack and shows node resource usage, recent deployments and items that need attention. A replicated service with restart policy `none` or `on-failure` shows **Completed** in **Workloads** when every current replica task exits successfully. A failed replacement can appear under **Needs attention** even if an earlier run succeeded.
+
+Open **Services** for the full list at `/services`. Each service keeps **Overview**, **Logs** and **Deploys** in its tab bar. Use **More** for **Networks**, **Volumes**, administrator pages such as **Traefik** and **Webhooks**, and module pages available to your role.
+
+The sidebar groups infrastructure pages under **Cluster** and installed modules and the catalog under **Modules**. Administrators can find **Audit log**, **Webhooks** and **Users** in the **Settings** group. Open the **Settings** page for theme and accent color. **Updates** and **Registries** are on that page for administrators.
+
 ## Webhooks
 
-In **Webhooks**, an administrator can create a hook for a service or stack. A service hook redeploys that service, and a stack hook redeploys the stack. You can also create a hook from the service’s **Webhooks** tab.
+In **Settings → Webhooks**, an administrator can create a hook for a service or stack. A service hook redeploys that service, and a stack hook redeploys the stack. You can also create a hook from the service’s **More → Webhooks** page.
 
 Copy the URL when you create a webhook and send a `POST` to trigger it. The panel stores a hash and returns the secret path only at creation. Existing webhook URLs keep working after upgrade. Older database backups and proxy access logs can contain usable URLs, so protect those files and replace any webhook whose URL was exposed. The hook endpoint allows 60 requests per minute per client IP and returns `429` with `Retry-After` above that limit.
 
@@ -12,17 +20,17 @@ After pushing an image from CI, call the webhook URL.
 - run: curl -fsS -X POST https://panel.example.com/hook/${{ secrets.PANEL_HOOK }}
 ```
 
-Store the secret path segment in the CI secret `PANEL_HOOK`. The request body is ignored — the secret in the URL is the authentication.
+Store the secret path segment in the CI secret `PANEL_HOOK`. The request body is ignored. The secret in the URL authenticates the request. A deploy that has started can finish if the caller disconnects. Check **Deploys** for its outcome before retrying after a client timeout.
 
 ## Networks
 
-Open **Networks** to view Swarm overlay networks and the local networks on each node. Admins can create networks and remove unused user-defined networks. For local networks, choose a node and a driver. A node whose agent is unavailable is marked in the inventory. The network details show IPv4, IPv6, and MAC addresses alongside the container names.
+Open **Cluster → Networks** to view Swarm overlay networks and the local networks on each node. Admins can create networks and remove unused user-defined networks. For local networks, choose a node and a driver. A node whose agent is unavailable is marked in the inventory. The network details show IPv4, IPv6, and MAC addresses alongside the container names.
 
-Open **Networks** on a service to review its connections and aliases. Admins can stage connections and disconnections and apply them together. For a stack managed by the panel, review the updated Compose file before redeploying. For an external stack, change the source Compose file and redeploy it from the system that owns it.
+Open **More → Networks** on a service to review its connections and aliases. Admins can stage connections and disconnections and apply them together. For a stack managed by the panel, review the updated Compose file before redeploying. For an external stack, change the source Compose file and redeploy it from the system that owns it.
 
 ## Nodes
 
-Open **Nodes** as an administrator to see each node’s role, status, availability, capacity, address and firewall status. Use **Add a server** to allow the new server’s address through the panel firewall, select a worker or manager role, and run the displayed join command on that server. The address is allowed for a day or until the node appears in the Swarm. See [installation ports](../README.md#ports).
+Open **Cluster → Nodes** as an administrator to see each node’s role, status, availability, capacity, address and firewall status. Use **Add a server** to allow the new server’s address through the panel firewall, select a worker or manager role, and run the displayed join command on that server. The address is allowed for a day or until the node appears in the Swarm. See [installation ports](../README.md#ports).
 
 - **active** allows Swarm to schedule new tasks on the node.
 - **pause** keeps existing tasks running and stops new tasks from being scheduled there.
@@ -46,19 +54,19 @@ The installer creates `/etc/modularnost/registry-key` on install or re-run. For 
 
 ## Users and API tokens
 
-Open **Users** as an administrator to add users, change their roles or passwords, and delete accounts.
+Open **Settings → Users** as an administrator to add users, change their roles or passwords, and delete accounts.
 
 | | viewer | operator | admin |
 | --- | --- | --- | --- |
 | View stacks, services, logs, deploy history, stats, networks, and volumes | ✔ | ✔ | ✔ |
 | Redeploy services and stacks | | ✔ | ✔ |
 | Create, edit, or delete stacks and delete services | | | ✔ |
-| Access Nodes, Ports, Secrets, Configs, Registries, Updates, Traefik, webhooks, users, and tokens | | | ✔ |
+| Access Nodes, Ports, Secrets, Configs, Registries, Updates, Traefik, webhooks, users, tokens, and audit log | | | ✔ |
 | Manage networks, volumes, and module installations | | | ✔ |
 
-Module access depends on each contribution's minimum role.
+Module access depends on each contribution's minimum role. Administrators approve the internal API permissions of modules installed outside the catalog on **Modules → Installed**.
 
-In **Users → New token**, choose the owner, give the token a name, and optionally set a role cap and an expiry in **Days**. Leave **Days** blank for no expiry. A token's role can be the same as its owner's or weaker. Copy the token when it is created and store it as a secret. Use **Revoke** under **API tokens** to disable it.
+In **Settings → Users → New token**, choose the owner, give the token a name, and optionally set a role cap and an expiry in **Days**. Leave **Days** blank for no expiry. A token's role can be the same as its owner's or weaker. Copy the token when it is created and store it as a secret. Use **Revoke** under **API tokens** to disable it.
 
 ```sh
 curl -fsS -H "Authorization: Bearer ${PANEL_API_TOKEN}" \
@@ -75,11 +83,15 @@ Admins can review the last 90 days of write requests under **Settings → Audit 
 
 ## Deploys and history
 
-Open **Deploys** for recent deploys recorded by the panel, or open a service’s **Deploys** tab for its history. Each row shows the time, target, source, who triggered it, status and any recorded error. Service updates show the old and new image digests when available. Check the service’s replica status and logs to follow the Swarm rollout after a request succeeds.
+Open **Deploys** for recent deploys recorded by the panel, or open a service’s **Deploys** tab for its history. Select **Load more** for older entries. Each row shows the time, target, source, who triggered it, status and any recorded error. API clients can paginate with `before_id` set to the last deployment ID on the preceding page. Service updates show the old and new image digests when available. Check the service’s replica status and logs to follow the Swarm rollout after a request succeeds.
 
 From the service overview, **Redeploy** refreshes the image from the registry and asks Swarm to replace tasks. In **Stacks**, you can deploy and edit saved Compose files, redeploy them, and see the latest deployment recorded by the panel alongside the latest Swarm service update.
 
 The service’s **Logs** tab streams logs over SSE. You can filter by replica or pause the stream. Lines from different replicas show their slot, such as `[1]` or `[2]`. Lines longer than 1 MiB end with `[line truncated]` and the stream continues with the next line.
+
+### Editing Compose
+
+Use the **Compose file** YAML editor when creating a stack or updating its saved configuration. The editor lists YAML and Compose issues with their line and column. Review those issues before deploying and check **Deploys** for the result returned by Docker. If the panel cannot read saved stack settings, it stops the deployment.
 
 ### Stack environment variables
 
@@ -89,7 +101,7 @@ The panel treats everything after the first `=` as the literal value. Use `NAME=
 
 ## Backup and restore
 
-SQLite holds panel-owned data such as Compose files, deploy history, users, the audit log, webhooks, firewall settings and encrypted registry credentials. Back up the registry encryption key separately if you use saved credentials. Swarm resources and data in application volumes need their own backups.
+SQLite holds panel-owned data such as Compose files, deploy history, users, the audit log, webhooks, firewall settings, module permission approvals and encrypted registry credentials. Back up the registry encryption key separately if you use saved credentials. Swarm resources and data in application volumes need their own backups.
 
 Run the backup on the node that holds the database volume. Keep the backup directory outside that volume. This is the command shown under **Settings → Updates → Manual update**. It uses the default volume `panel_panel-data` and database file `modularnost.db`. Adjust those names for your deployment.
 
@@ -121,7 +133,7 @@ After a successful self-update, the panel keeps the current rollback copy and th
 
 ### Manual update
 
-Expand **Manual update** for a SQLite backup command and the installer command. Back up the database before changing images. For an installer-managed stack, rerun the installer with the current settings.
+When an update is available, expand **Manual update** for the SQLite backup command and an installer command pinned to the target release. For installer-managed deployments, run the command on the Swarm manager. When the panel knows the installation mode, the command includes the applicable stack name, HTTP port and configuration directory. If you installed the panel by hand, update the image in your stack file.
 
 To update a stack managed outside the panel, change the image tag for the panel and agents in that stack’s Compose and redeploy it. **Settings → Updates** changes the running services and can rewrite the installer-managed Compose when `PANEL_STACK_FILE` is mounted. It cannot rewrite the Compose stored in Portainer.
 
@@ -131,7 +143,7 @@ When upgrading across a change to the internal token format, redeploy the whole 
 
 ### Module missing from the menu
 
-Allow up to 15 seconds for discovery, then open **Modules → Installed**. If the module is listed with an error, check the error and use **View service logs**. If the module is absent, check its [service labels](modules.md#service-labels). Make sure a replica is running, the service shares the panel’s overlay, and the panel can reach its `GET /manifest` endpoint on the configured port. A module appears in the menu only if it has a navigation contribution available to your role.
+Allow a discovery refresh, then open **Modules → Installed**. If the module is listed with an error, check the error and use **View service logs**. If the module is absent, check its [service labels](modules.md#service-labels). Make sure a replica is running, the service shares the panel’s overlay, and the panel can reach its `GET /manifest` endpoint on the configured port. A module appears in the menu only if it has a navigation contribution available to your role.
 
 ### Firewall status unknown
 

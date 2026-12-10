@@ -1,6 +1,6 @@
 # Metrics module
 
-Metrics demonstrates how to sample CPU and memory usage and render it in the panel. Viewers can open **Metrics** from the menu for a live snapshot across replicas, or from a service's **Metrics** tab for charts with up to ten minutes of in-memory history. The module samples every five seconds and tells the panel when the pages have changed.
+Metrics demonstrates how to sample CPU and memory usage and render it in the panel. Viewers can open **Metrics** from the menu for a live snapshot across replicas, or from **More → Metrics** on a service page for charts with up to ten minutes of in-memory history. The module samples every five seconds and tells the panel when the pages have changed.
 
 ## Permissions
 
@@ -21,7 +21,7 @@ docker service create --name metrics_module \
   metrics-module:latest
 ```
 
-Open **Metrics** in the panel once it discovers the service. See the [module guide](../../docs/modules.md) for discovery and the HTTP contract.
+After discovery, open **Modules → Installed** as an administrator and select **Approve** for this module. Then open **Metrics** in the panel. See the [module guide](../../docs/modules.md) for discovery and the HTTP contract.
 
 ## Environment variables
 
