@@ -14,6 +14,7 @@
 
 ## What it does
 
+- **Overview** — workloads grouped by stack, services below their replica targets, node resource usage, and recent deployments. Successfully completed one-shot services are marked **Completed**. See [Navigation](docs/operations.md#navigation) for the sidebar and service pages.
 - Browse live Swarm stacks and services, inspect replicas, images and digests, stream logs by replica, and edit Traefik routing labels through a form.
 - Deploy saved Compose files, redeploy services from the registry, trigger updates from CI, and review deploy history and the [audit log](docs/operations.md#audit-log). See the [operations guide](docs/operations.md).
 - Manage [networks](docs/operations.md#networks), [nodes](docs/operations.md#nodes), and [Swarm secrets, configs and local volumes](docs/swarm-resources.md).
@@ -179,8 +180,8 @@ To run your own build instead:
 
 ```sh
 docker build -t modularnost:latest .
-PANEL_IMAGE=modularnost:latest PANEL_ADMIN_PASSWORD=<password> \
-  PANEL_MODULE_SECRET=<secret> docker stack deploy -c stack.yml panel
+export PANEL_ADMIN_PASSWORD PANEL_MODULE_SECRET
+PANEL_IMAGE=modularnost:latest docker stack deploy -c stack.yml panel
 ```
 
 On a multi-node cluster the image must come from a registry every node can
@@ -199,6 +200,7 @@ still permits Docker API calls. Keep the socket private.
 | `PANEL_MODULE_SECRET` | new on every start | signs module and agent tokens; pin it if you run agents |
 | `PANEL_AGENT_SERVICE` | unset | agent service name, e.g. `panel_agent`; unset means single-node |
 | `PANEL_AGENT_PORT` | `8080` | port the agents listen on |
+| `PANEL_HOST_DISK_PATH` | unset | optional mount on the Docker data filesystem for the Overview disk reading |
 | `PANEL_MODE` | unset (panel) | `agent` reports node stats, `firewall` applies node firewall rules, `firewall-clear` removes those rules and exits |
 | `PANEL_NODE` | Docker node name for the agent, OS hostname for the firewall | node name reported to the panel |
 | `PANEL_CORE_URL` | unset | panel URL required in `firewall` mode |

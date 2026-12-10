@@ -42,8 +42,11 @@ service address.
 When running the example unchanged under a name other than `metrics`, also
 set `PANEL_MODULE_NAME` to the value of its `panel.module.name` label.
 
-The module shows up in the panel's menu within 15 seconds. If it doesn't, open
-the Modules page — the reason is printed there instead of the `ok` status.
+Open **Modules → Installed** as an administrator after discovery and select
+**Approve** to grant the permissions requested by the manifest. The entry
+shows a discovery error if the panel could not load the module. A ready module
+with a navigation contribution appears in the menu for the roles allowed by
+that contribution.
 
 ## The contract
 

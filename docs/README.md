@@ -3,7 +3,6 @@
 - [Architecture](architecture.md) — project scope, design decisions, and interface text guidelines.
 - [Builder](builder.md) — registry provisioning and Builder setup.
 - [Deployment history retention](proposals/deployment-retention.md) — proposal for pruning completed deployments while preserving last-success timestamps.
-- [Documentation index](README.md) — guide to the files in this directory.
 - [Module catalog](catalog.md) — finding, installing, and submitting modules.
 - [Module development](modules.md) — how to build a module using the HTTP contract, UI blocks, and permissions.
 - [Operations](operations.md) — deploying and operating Swarm, managing access, updating the panel, and restoring backups.
