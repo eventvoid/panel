@@ -223,6 +223,9 @@ func main() {
 			log.Fatalf("registry key: %v", err)
 		}
 	}
+	if service := strings.TrimSpace(os.Getenv("PANEL_TRUSTED_PROXY_SERVICE")); service != "" {
+		go srv.RunTrustedProxyRefresh(ctx, service)
+	}
 	go srv.RunUpdateBackupCleanup(ctx)
 	log.Printf("modularnost %s listening on %s", version, addr)
 	if err := listenHTTP(ctx, addr, srv.Routes()); err != nil {

@@ -153,6 +153,8 @@ hostname targeting container port `8080`. Keep the panel and agents on their
 shared stack network. Set `PANEL_AGENT_SERVICE` to `<stack-name>_agent` if
 the stack is named anything other than `panel`.
 
+Set `PANEL_TRUSTED_PROXY_SERVICE` to your reverse proxy's Swarm service name (for example, `panel_traefik`), or set `PANEL_TRUSTED_PROXIES` to its fixed addresses.
+
 On a cluster with multiple managers, pin the panel to the manager that holds its SQLite volume to prevent Swarm from starting it on another manager, where it can open an empty database, create a new admin, and show no deploy history. See [panel update and roll back](docs/operations.md#panel-update-and-roll-back) for updating a manual deployment.
 
 ### Image tags and settings
@@ -217,6 +219,7 @@ still permits Docker API calls. Keep the socket private.
 | `PANEL_UPDATE_CHECK` | on | `off` stops the panel from asking GitHub for new releases |
 | `PANEL_STACK_FILE` | unset | the installer's compose file, mounted into the panel: an update from the panel retags its image lines |
 | `PANEL_REGISTRY_KEY_FILE` | unset | path to a file with a 32-byte hex key for saved private registry tokens |
+| `PANEL_TRUSTED_PROXY_SERVICE` | unset | reverse proxy's Swarm service name. The panel resolves its task addresses every 30 seconds |
 | `PANEL_TRUSTED_PROXIES` | unset | addresses or CIDR ranges of the proxies in front of the panel, comma separated; see [Users and API tokens](docs/operations.md#users-and-api-tokens) |
 
 The container health check uses `PANEL_ADDR` to reach `/healthz` in panel
