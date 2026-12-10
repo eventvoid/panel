@@ -2,7 +2,7 @@
 
 ## Secrets
 
-Administrators can open **Secrets** to see secret names, creation times and consumer services. Select a secret to inspect its metadata and see the services, stacks and container paths that use it. Use **Create secret** to enter a value or upload a file up to 500 KiB. Swarm secrets are immutable, and the panel accepts the value only at creation.
+Administrators can open **Cluster → Secrets** to see secret names, creation times and consumer services. Select a secret to inspect its metadata and see the services, stacks and container paths that use it. Use **Create secret** to enter a value or upload a file up to 500 KiB. Swarm secrets are immutable, and the panel accepts the value only at creation.
 
 On a secret’s detail page, use **Attach manually** to mount it on a standalone service under `/run/secrets`. To rotate it, create a replacement with a new name, then use **Rotate secret** to select the replacement and preview the attachments to update. Rotation keeps the target filenames. You can also **Detach** an attachment. Swarm may restart tasks after any of these changes.
 
@@ -10,7 +10,7 @@ For a service in a stack, edit the secret reference in Compose and redeploy. Bef
 
 ## Configs
 
-Administrators can open **Configs** to list configs and their consumer services. Select a config to see where it is mounted, read its text or use **Download config** to save its contents, including binary files. Use **Create config** to enter text or upload a file up to 500 KiB.
+Administrators can open **Cluster → Configs** to list configs and their consumer services. Select a config to see where it is mounted, read its text or use **Download config** to save its contents, including binary files. Use **Create config** to enter text or upload a file up to 500 KiB.
 
 Use **Attach manually** to mount the config on a standalone service at an absolute container path. Use **Create replacement** to make a new immutable version and **Replace on services** to choose the standalone attachments to update. Replacement keeps their container paths. You can also **Detach** an attachment. Swarm may restart the affected tasks.
 
@@ -18,9 +18,9 @@ For a service in a stack, edit the config reference in Compose and redeploy. Bef
 
 ## Volumes
 
-Administrators can open **Volumes** to search named local volumes or filter them by node. The inventory shows the driver and service consumers, and marks nodes whose volumes are unavailable. Select a volume to inspect its node, metadata and consumers. A service’s **Volumes** tab lists its mounts, container paths and access modes.
+Open **Cluster → Volumes** to search named local volumes or filter them by node. The inventory shows the driver and service consumers, and marks nodes whose volumes are unavailable. Select a volume to inspect its node, metadata and consumers. A service’s **More → Volumes** page lists its mounts, container paths and access modes.
 
-Use **Create volume** to create a named volume on a selected node. To mount one from its detail page, use **Attach to service**, enter an absolute container path such as `/data`, and choose whether the mount is read-only. Administrators can also attach a volume from a service’s **Volumes** tab. The panel pins the service to the volume’s node, and Swarm may restart its tasks. For a service managed through Compose, declare the mount and placement there so they persist on redeploy.
+Use **Create volume** to create a named volume on a selected node. To mount one from its detail page, use **Attach to service**, enter an absolute container path such as `/data`, and choose whether the mount is read-only. Administrators can also attach a volume from a service’s **More → Volumes** page. The panel pins the service to the volume’s node, and Swarm may restart its tasks. For a service managed through Compose, declare the mount and placement there so they persist on redeploy.
 
 Deleting an unused volume permanently removes its data. Remove service and container consumers before deleting it.
 

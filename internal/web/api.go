@@ -38,6 +38,7 @@ type apiService struct {
 	Mode           string            `json:"mode"`
 	Running        uint64            `json:"running"`
 	Desired        uint64            `json:"desired"`
+	Completed      bool              `json:"completed,omitempty" doc:"All replicas of this one-shot workload exited successfully"`
 	Healthy        bool              `json:"healthy"`
 	Labels         map[string]string `json:"labels,omitempty"`
 	LastDeployAt   *time.Time        `json:"last_deploy_at,omitempty"`
@@ -49,7 +50,7 @@ type apiService struct {
 func toAPIService(sv docker.Service, withLabels bool) apiService {
 	out := apiService{
 		ID: sv.ID, Name: sv.Name, Stack: sv.Stack, Image: sv.Image, Digest: sv.Digest,
-		Mode: sv.Mode, Running: sv.Running, Desired: sv.Desired, Healthy: sv.Healthy(),
+		Mode: sv.Mode, Running: sv.Running, Desired: sv.Desired, Completed: sv.Completed, Healthy: sv.Healthy(),
 	}
 	if withLabels {
 		out.Labels = sv.Labels

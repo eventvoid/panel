@@ -58,6 +58,7 @@ jobs:
           push: false
           load: true
           tags: panel:pr
+          no-cache-filters: runtime
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Scan PR image
@@ -130,6 +131,7 @@ jobs:
           push: true
           tags: localhost:5000/panel:candidate
           labels: ${{ steps.meta.outputs.labels }}
+          no-cache-filters: runtime
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Scan both image platforms

@@ -22,7 +22,7 @@ Modules installed from the catalog use the approved image digest and permissions
 The catalog offers installation for supported Swarm services and stacks and
 links to guides for manual entries. The panel skips entries that use an installation
 kind it does not support so administrators can still install other modules.
-Installed modules are discovered from service labels in the cluster.
+Installed modules are discovered from service labels in the cluster. For modules installed outside the catalog, open **Modules → Installed** as an administrator and select **Approve** to grant the permissions requested by the current manifest. **Revoke** clears the approval.
 
 Administrators can run preflight for a `swarm_stack` entry through the API. The
 panel finds its Swarm overlay, validates the bundle manifest and file paths
@@ -55,10 +55,10 @@ module contract changes.
 
 ## Community modules
 
-| Module | Repository | Image | Requires | Permissions | Status |
-| --- | --- | --- | --- | --- | --- |
-| Metrics | [modularnost/metrics_module](https://github.com/modularnost/metrics_module) | `ghcr.io/modularnost/metrics-module:edge` (rolling) | panel with contract 3 | `stats:read` | community |
-| Builder | [modularnost/builder_module](https://github.com/modularnost/builder_module) | Build from source | panel with contract 3, `service:create`, and the `code` block | `service:read`, `service:create` | community |
+| Module | Repository | Install from the catalog | Permissions |
+| --- | --- | --- | --- |
+| Metrics | [modularnost/metrics_module](https://github.com/modularnost/metrics_module) | Swarm service using the pinned catalog image | `stats:read` |
+| Builder | [modularnost/builder_module](https://github.com/modularnost/builder_module) | [Set up Builder](builder.md#install-builder-from-the-catalog) using the pinned catalog bundle | `service:read`, `service:create` |
 
 ## Adding your module
 
@@ -98,5 +98,5 @@ A module you install is code running inside your cluster. Check:
   reachable only through the panel.
 
 A module never gets `docker.sock`. Everything it can do to the cluster goes
-through the core's internal API, limited to the permissions in its manifest —
+through the core's internal API, limited to the permissions the manifest requests and the panel has approved —
 which is what makes reading that list worth the minute it takes.
